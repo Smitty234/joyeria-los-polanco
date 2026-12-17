@@ -1,14 +1,16 @@
+import { lazy, Suspense } from 'react'
 import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router'
 import { AuthProvider } from './auth/AuthProvider'
 import { RequireRole } from './auth/RequireRole'
 import { homePath, useAuth } from './auth/useAuth'
 import { AppLayout } from './components/AppLayout'
 import { FullScreenLoading } from './components/FullScreenLoading'
-import { es } from './i18n/es'
-import ComingSoon from './pages/ComingSoon'
 import Login from './pages/Login'
 import NewSale from './pages/NewSale'
-import Admin from './pages/owner/Admin'
+// Owner screens load on first use, so employees' phones download less.
+const Admin = lazy(() => import('./pages/owner/Admin'))
+const Inventory = lazy(() => import('./pages/owner/Inventory'))
+const SalesDashboard = lazy(() => import('./pages/owner/SalesDashboard'))
 
 /** "/" sends each role to its own home screen. */
 function HomeRedirect() {
@@ -38,13 +40,15 @@ export default function App() {
             <Route
               element={
                 <RequireRole roles={['owner']}>
-                  <Outlet />
+                  <Suspense fallback={<FullScreenLoading />}>
+                    <Outlet />
+                  </Suspense>
                 </RequireRole>
               }
             >
-              <Route path="/ventas" element={<ComingSoon title={es.nav.sales} />} />
-              <Route path="/inventario" element={<ComingSoon title={es.nav.inventory} />} />
-              <Route path="/admin" element={<Admin />} />
+              <Route path="/ventas" element={<SalesDashboard />} />
+              <Route path="/inventario" element={<Inventory />} />
+              <Route path="/admin/:section?" element={<Admin />} />
             </Route>
           </Route>
 

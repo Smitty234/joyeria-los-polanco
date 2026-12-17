@@ -42,3 +42,15 @@ export function formatDateTime(value: Date | string): string {
 export function formatTime(value: Date | string): string {
   return timeFormat.format(new Date(value))
 }
+
+const time24Format = new Intl.DateTimeFormat(LOCALE, {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: TIME_ZONE,
+})
+
+/** "16:55": for CSV files, so spreadsheets read it as a time. */
+export function formatTime24(value: Date | string): string {
+  return time24Format.format(new Date(value))
+}

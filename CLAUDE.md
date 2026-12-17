@@ -24,7 +24,7 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
   - `owner` has access to everything: the sales dashboard ("Caja de hoy", then Día/Semana/Mes/Año by category × material × payment × currency), the inventory dashboard, and admin for metal prices and the exchange rate, categories and users.
   - `employee` can only use "Nueva venta" and see their own sales for today.
 
-## Status (last updated 2026-12-17)
+## Status (last updated 2026-12-18)
 - Done:
   - `supabase/migrations/0001_init.sql`, the full schema, RLS, RPCs (`record_sale`, `void_sale`, `adjust_stock`, `sales_summary`) and seed categories. It has been run on the Supabase project `wvpjvqffasflhaoegpye`.
   - `supabase/migrations/0002_grants.sql` grants table access to `authenticated`. This newer Supabase project doesn't grant it by default: anon got `42501 permission denied`. The user has run it.
@@ -34,13 +34,20 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
     - `RequireRole.tsx`: route guard. `homePath` sends the owner to `/ventas` and employees to `/venta`.
     - `pages/Login.tsx`: the login screen.
     - `components/AppLayout.tsx`: black header with the JP logo top-left, user and logout top-right, and owner tabs.
-    - The user has logged in as the real owner `frankpolanco`. Dashboard-created accounts start inactive, so they need the `update public.profiles` SQL until the users Edge Function exists.
+    - The user has logged in as the real owner `frankpolanco`. Dashboard-created accounts start inactive and need the `update public.profiles` SQL; accounts made in Administración → Usuarios (Edge Function) start active.
   - Build step 5:
     - `pages/NewSale.tsx`: the owner and employees use it. Category → material → purity + grams → suggested price + % chips → quantity, name, payment. "Mis ventas de hoy" sits below it on phones and beside it on desktop.
     - `pages/owner/Admin.tsx` + `PricesSection.tsx`: C$/g per purity, the active toggle, adding a purity, and the exchange rate.
     - Data access is in `lib/api.ts`, pricing in `lib/pricing.ts` (it mirrors `record_sale`'s rounding), and Managua day ranges in `lib/periods.ts`.
-    - Ventas and Inventario are still `ComingSoon`.
-  - **Dev mock:** `src/dev/mockSupabase.ts` is an in-memory Supabase. Open the dev server with `?mock` (e.g. `http://localhost:5173/?mock#/login`) and log in as `dueno` (owner), `maria` (employee) or `inactivo`. Any password works except `mal`. It uses a separate storage key and URL, never touches the real project, and is excluded from production builds. Use it to verify UI work, because Claude has no real credentials. Extend it when new screens need new tables or RPCs.
+  - Build steps 6–8 (written 2026-12-18, tested only against the dev mock so far):
+    - `pages/owner/SalesDashboard.tsx` (/ventas): "Caja de hoy" (today's cash/card per currency), Día/Semana/Mes/Año picker (`lib/periods.ts`, Managua time, Monday weeks), per-currency cards with a cash/card split bar, ranked bars by category and by material, the sales list with a seller filter, Anular (void dialog) and CSV export (`lib/csv.ts`, UTF-8 BOM for Excel).
+    - `pages/owner/Inventory.tsx` (/inventario): stock table per category × material (⚠ at ≤ 2, ⛔ when negative), "Agregar stock" and "Ajustar conteo" dialogs (`adjust_stock`), last 50 movements.
+    - `pages/owner/Admin.tsx` has tabs at /admin/precios, /admin/categorias (`CategoriesSection`: rename, reorder, active, materials, tracks stock, add) and /admin/usuarios (`UsersSection`: create, reset password, activate/deactivate).
+    - `supabase/functions/create-user/index.ts`: owner-only Edge Function (actions `create`, `reset_password`, `set_active`). It is deployed with `--no-verify-jwt` and checks the caller itself. Creating a user with `app_metadata.role` makes the trigger create an active profile.
+    - `supabase/migrations/0004_users_function_and_ping.sql`: grants for `service_role` (this project grants none by default) and `public.ping()` for the keep-alive. Tested in PGlite.
+    - Workflows: `.github/workflows/supabase.yml` (db push + function deploy; needs repo secrets `SUPABASE_ACCESS_TOKEN` and `SUPABASE_DB_PASSWORD`, which the user must set themselves; it marks 0001–0003 as applied) and `keepalive.yml` (daily ping at 08:00 Managua).
+    - `components/Modal.tsx`: a `<dialog>` wrapper. Show errors inside dialogs, not in a toast (the toast sits behind the modal's top layer). Use `data-autofocus`, not `autoFocus`.
+  - **Dev mock:** `src/dev/mockSupabase.ts` is an in-memory Supabase. Open the dev server with `?mock` (e.g. `http://localhost:5173/?mock#/login`) and log in as `dueno` (owner), `maria` (employee) or `inactivo`. Any password works except `mal`. It uses a separate storage key and URL, never touches the real project, and is excluded from production builds. Use it to verify UI work, because Claude has no real credentials. It seeds ~45 days of made-up sales and stock, and mocks every RPC plus `/functions/v1/create-user`. Extend it when new screens need new tables or RPCs.
   - Logo: the user's uploads are resized into `src/assets/logo-mark.png` (transparent JP mark), `src/assets/logo-full-dark.png` (full logo on black, used on the login screen), and `public/favicon.png`, `apple-touch-icon.png` and `pwa-*.png`. Brand gold is in `@theme` in `src/index.css` (`gold-200`…`gold-700`).
   - `docs/SETUP.md`.
   - Build step 2, the scaffold: Vite 8, React 19, TypeScript 7, Tailwind 4 (`@tailwindcss/vite`), `react-router` 8 (HashRouter), `vite-plugin-pwa` 2, `@supabase/supabase-js`, Recharts and oxlint. Vite `base` is `./`. The Supabase keys are in `.env.local`, which is gitignored.
@@ -49,7 +56,8 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - The repo's git identity is set locally to the GitHub noreply address, not the global config.
 - Dev server: `.claude/launch.json` has the config `dev` on port 5173.
 - **Next steps:**
-  1. The user sets the real gold/silver prices and the exchange rate in Administración, then tries a real sale.
-  2. Remaining build steps: 6 (Ventas + Caja de hoy), 7 (Inventario), 8 (categories + users Edge Function, so new employees need no SQL), 9 (the rest of the deploy step: a daily keep-alive cron so Supabase does not pause).
+  1. The user sets the two Supabase secrets (docs/SETUP.md section 5) so the Deploy Supabase workflow applies 0004 and deploys `create-user`. Until then Usuarios says the function isn't installed, and the keep-alive ping fails.
+  2. The user sets real prices, records real sales, and checks Ventas and Inventario against them (the first test of steps 6–8 on the real database).
+  3. Step 10 polish: a Spanish staff guide (`docs/GUIA_USUARIO.md`); an offline sale queue only if the shop's internet is unreliable.
 - GitHub repo: https://github.com/Smitty234/joyeria-los-polanco (public, `main` pushed).
 - **Live app:** https://smitty234.github.io/joyeria-los-polanco/. `.github/workflows/deploy.yml` lints, builds and publishes on every push to `main`. Repo secrets `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set. The Claude browser pane can't register service workers (even an empty one fails), so check PWA install and offline behaviour on a real phone, not in the pane.

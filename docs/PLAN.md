@@ -100,8 +100,8 @@ Note: the working folder is synced by OneDrive, and syncing `node_modules` can b
 5. **Precios** admin (metal prices + exchange rate), then the **Nueva venta** screen with materials, grams, suggested price and % chips, then "Mis ventas de hoy".
 6. **Ventas** dashboard: "Caja de hoy" card, period picker, summary cards, table, charts, void, CSV export.
 7. **Inventario** dashboard: stock per category × material, restock and adjust, history.
-8. **Administración:** categories (materials, tracks stock) plus the users Edge Function.
-9. **Deploy:** GitHub Actions to Pages, keep-alive cron, repo secrets for the Supabase URL and key.
+8. **Administración:** categories (materials, tracks stock) plus the users Edge Function, deployed by `.github/workflows/supabase.yml`.
+9. **Deploy:** GitHub Actions to Pages, the daily keep-alive ping (`keepalive.yml`), repo secrets for the Supabase URL and key.
 10. **Polish:** PWA icons and install, phone layout pass, Spanish staff guide. Later, if the shop's internet is unreliable: an offline sale queue.
 
 ## Verification

@@ -1,8 +1,10 @@
 // Thin, typed wrappers around the Supabase queries and RPCs the screens use.
 // Access rules live in the database (RLS + RPC checks), not here.
 
-import type { Currency, Material, PaymentMethod, SaleErrorKey } from '../i18n/es'
+import { FunctionsHttpError } from '@supabase/supabase-js'
+import type { Currency, Material, PaymentMethod, SaleErrorKey, UserErrorKey } from '../i18n/es'
 import { supabase } from './supabase'
+import type { Profile, Role } from './types'
 
 export type Metal = 'gold' | 'silver'
 
@@ -42,17 +44,25 @@ export interface Sale {
   categories: { name: string } | null
 }
 
+/** A sale as the owner sees it in the dashboard (with seller and void details). */
+export interface OwnerSale extends Sale {
+  seller_id: string
+  void_reason: string | null
+  seller: { username: string; full_name: string } | null
+}
+
 const num = (v: unknown): number | null => (v == null ? null : Number(v))
 
 // --- Reference data -----------------------------------------------------------
 
-export async function fetchCategories(): Promise<Category[]> {
-  const { data, error } = await supabase
+export async function fetchCategories(includeInactive = false): Promise<Category[]> {
+  let q = supabase
     .from('categories')
     .select('id, name, sort_order, active, materials, tracks_stock')
-    .eq('active', true)
     .order('sort_order')
     .order('name')
+  if (!includeInactive) q = q.eq('active', true)
+  const { data, error } = await q
   if (error) throw error
   return data as Category[]
 }
@@ -170,4 +180,187 @@ export async function updateExchangeRate(rate: number): Promise<void> {
   const { data, error } = await supabase.from('app_settings').update({ exchange_rate: rate }).eq('id', 1).select('id')
   if (error) throw error
   if (!data?.length) throw new Error('not_authorized')
+}
+
+// --- Owner: categories ------------------------------------------------------------
+
+export type CategoryPatch = Partial<Pick<Category, 'name' | 'sort_order' | 'active' | 'materials' | 'tracks_stock'>>
+
+export async function updateCategory(id: number, patch: CategoryPatch): Promise<void> {
+  const { data, error } = await supabase.from('categories').update(patch).eq('id', id).select('id')
+  if (error) throw error
+  if (!data?.length) throw new Error('not_authorized')
+}
+
+export async function addCategory(c: Omit<Category, 'id' | 'active'>): Promise<void> {
+  const { error } = await supabase.from('categories').insert(c)
+  if (error) throw error
+}
+
+// --- Owner: users --------------------------------------------------------------------
+
+export interface UserRow extends Profile {
+  created_at: string
+}
+
+export async function fetchProfiles(): Promise<UserRow[]> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, username, full_name, role, active, created_at')
+    .order('active', { ascending: false })
+    .order('full_name')
+  if (error) throw error
+  return data as UserRow[]
+}
+
+export class UserAdminError extends Error {
+  readonly key: UserErrorKey
+  constructor(key: UserErrorKey) {
+    super(key)
+    this.key = key
+  }
+}
+
+type UserAction =
+  | { action: 'create'; username: string; full_name: string; password: string; role: Role }
+  | { action: 'reset_password'; user_id: string; password: string }
+  | { action: 'set_active'; user_id: string; active: boolean }
+
+/** Calls the create-user Edge Function (service key stays on the server). */
+export async function manageUser(body: UserAction): Promise<void> {
+  const { error } = await supabase.functions.invoke('create-user', { body })
+  if (!error) return
+  if (error instanceof FunctionsHttpError) {
+    const res = error.context as Response
+    if (res.status === 404) throw new UserAdminError('not_deployed')
+    const code = await res
+      .json()
+      .then((b: { error?: string }) => b.error)
+      .catch(() => undefined)
+    const known: UserErrorKey[] = [
+      'invalid_username',
+      'weak_password',
+      'username_taken',
+      'not_authorized',
+      'not_authenticated',
+      'cannot_deactivate_self',
+    ]
+    throw new UserAdminError(known.find((k) => k === code) ?? 'unknown')
+  }
+  // Network/CORS failure: most often the function isn't deployed yet.
+  throw new UserAdminError('not_deployed')
+}
+
+// --- Owner: sales dashboard ------------------------------------------------------------
+
+export interface SummaryRow {
+  category_id: number
+  category_name: string
+  material: Material
+  payment_method: PaymentMethod
+  currency: Currency
+  sales_count: number
+  items: number
+  grams: number
+  total: number
+}
+
+export async function fetchSalesSummary(from: Date, to: Date): Promise<SummaryRow[]> {
+  const { data, error } = await supabase.rpc('sales_summary', { p_from: from.toISOString(), p_to: to.toISOString() })
+  if (error) throw error
+  return (data as SummaryRow[]).map((r) => ({
+    ...r,
+    sales_count: Number(r.sales_count),
+    items: Number(r.items),
+    grams: Number(r.grams ?? 0),
+    total: Number(r.total),
+  }))
+}
+
+const OWNER_SALE_COLUMNS = `${SALE_COLUMNS}, seller_id, void_reason, seller:profiles!sales_seller_id_fkey(username, full_name)`
+const PAGE = 1000 // PostgREST returns at most 1000 rows per request
+
+/** All sales in [from, to), newest first, optionally for one seller. */
+export async function fetchSales(from: Date, to: Date, sellerId?: string): Promise<OwnerSale[]> {
+  const rows: OwnerSale[] = []
+  for (let offset = 0; ; offset += PAGE) {
+    let q = supabase
+      .from('sales')
+      .select(OWNER_SALE_COLUMNS)
+      .gte('created_at', from.toISOString())
+      .lt('created_at', to.toISOString())
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + PAGE - 1)
+    if (sellerId) q = q.eq('seller_id', sellerId)
+    const { data, error } = await q
+    if (error) throw error
+    const page = (data as unknown as OwnerSale[]).map((r) => ({
+      ...r,
+      amount: Number(r.amount),
+      grams: num(r.grams),
+      suggested_amount: num(r.suggested_amount),
+    }))
+    rows.push(...page)
+    if (page.length < PAGE) return rows
+  }
+}
+
+export async function voidSale(id: number, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('void_sale', { p_sale_id: id, p_reason: reason })
+  if (error) throw error
+}
+
+// --- Owner: inventory --------------------------------------------------------------------
+
+export interface StockRow {
+  category_id: number
+  material: Material
+  qty: number
+}
+
+export interface Movement {
+  id: number
+  created_at: string
+  category_id: number
+  material: Material
+  delta: number
+  reason: 'sale' | 'restock' | 'adjustment' | 'void'
+  note: string | null
+  categories: { name: string } | null
+  profiles: { username: string; full_name: string } | null
+}
+
+export async function fetchStock(): Promise<StockRow[]> {
+  const { data, error } = await supabase.from('stock').select('category_id, material, qty')
+  if (error) throw error
+  return data as StockRow[]
+}
+
+export async function fetchMovements(limit = 50): Promise<Movement[]> {
+  const { data, error } = await supabase
+    .from('inventory_movements')
+    .select('id, created_at, category_id, material, delta, reason, note, categories(name), profiles(username, full_name)')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit)
+  if (error) throw error
+  return data as unknown as Movement[]
+}
+
+export async function adjustStock(
+  categoryId: number,
+  material: Material,
+  delta: number,
+  reason: 'restock' | 'adjustment',
+  note: string,
+): Promise<void> {
+  const { error } = await supabase.rpc('adjust_stock', {
+    p_category_id: categoryId,
+    p_material: material,
+    p_delta: delta,
+    p_reason: reason,
+    p_note: note,
+  })
+  if (error) throw error
 }

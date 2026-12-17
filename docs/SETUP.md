@@ -39,7 +39,12 @@ Each should say "Success. No rows returned".
 2. `supabase/migrations/0002_grants.sql`
 3. `supabase/migrations/0003_metals_materials.sql`. It must run before any sale is recorded.
 
+Later migrations (0004 onward) are applied by the **Deploy Supabase** workflow (section 5), so you no longer paste them by hand.
+
 ### Create the owner account
+Only the **first** owner is made this way. After that, the owner creates every other account in the app under
+**Administración → Usuarios** (this needs the Edge Function from section 5).
+
 1. Dashboard → **Authentication → Users → Add user → Create new user**
    - Email: `<username>@lospolanco.app` (e.g. `polanco@lospolanco.app`; the part before `@` is the login username)
    - Password: choose one
@@ -92,3 +97,36 @@ Done once; after that every push to `main` publishes automatically (`.github/wor
 - **iPhone (Safari):** open the link → Share button → **Agregar a inicio**.
 
 The app opens full-screen with the JP icon. After a new version is published, it updates itself the next time it's opened.
+
+## 5. Deploy the database changes and the users function (once)
+
+`.github/workflows/supabase.yml` runs on every push to `main` that changes `supabase/`. It applies new migrations
+(`supabase db push`) and deploys the `create-user` Edge Function, which lets the owner create users, reset
+passwords and deactivate accounts from the app. It needs two secrets that **you** type in (never paste them into a chat):
+
+1. **Access token:** supabase.com → your avatar → **Account preferences → Access Tokens → Generate new token**
+   (name it `github-actions`). Copy it, then run and paste it when asked:
+   ```powershell
+   gh secret set SUPABASE_ACCESS_TOKEN
+   ```
+2. **Database password:** the one chosen when the project was created. If you don't have it, reset it under
+   **Project Settings → Database → Reset database password**. Then:
+   ```powershell
+   gh secret set SUPABASE_DB_PASSWORD
+   ```
+3. Run the workflow: GitHub → **Actions → Deploy Supabase → Run workflow** (or `gh workflow run supabase.yml`).
+
+The first run records 0001–0003 as already applied (they were pasted by hand), applies 0004, and deploys the function.
+Without the secrets the workflow only prints a warning.
+
+**Without GitHub secrets (manual alternative):** paste `supabase/migrations/0004_users_function_and_ping.sql` into the SQL Editor, then
+Dashboard → **Edge Functions → Deploy a new function → Via editor**, name it `create-user`, paste
+`supabase/functions/create-user/index.ts`, turn **off** "Verify JWT" (the function checks the caller itself), and deploy.
+
+## 6. Keep Supabase awake
+
+Supabase pauses a free project after 7 days without activity (e.g. a holiday closure). `.github/workflows/keepalive.yml`
+calls `public.ping()` every day at 08:00 Managua time with the public key. It needs migration 0004 (section 5).
+GitHub disables scheduled workflows after 60 days with no commits; if that happens, re-enable it under **Actions**.
+If the project does pause, open the Supabase dashboard and click **Restore project**: no data is lost.
+

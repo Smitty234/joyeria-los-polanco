@@ -5,8 +5,9 @@
 // Logins: "dueno" (owner), "maria" (employee), "inactivo" (deactivated).
 // Any password works except "mal", which simulates a wrong password.
 //
-// It mimics only what the app uses: a few PostgREST filters, the RLS rules that
-// matter for the UI, and record_sale. The real rules are tested in
+// It mimics only what the app uses: a few PostgREST filters and embeds, the RLS
+// rules that matter for the UI, the RPCs and the create-user Edge Function.
+// It starts with ~6 weeks of made-up sales and stock so the dashboards have data. The real rules are tested in
 // supabase/migrations against Postgres.
 
 import { MOCK_URL } from '../lib/supabase'
@@ -52,7 +53,73 @@ const db: Record<string, Row[]> = {
   ],
   app_settings: [{ id: 1, exchange_rate: 36.6, updated_at: now() }],
   sales: [],
+  stock: [],
+  inventory_movements: [],
 }
+
+// --- Stock + movements helpers (mirror the apply_inventory_movement trigger) ---
+
+function addMovement(m: { category_id: unknown; material: unknown; delta: number; reason: string; user_id: unknown; sale_id?: unknown; note?: unknown; created_at?: string }) {
+  db.inventory_movements.push({ id: db.inventory_movements.length + 1, created_at: m.created_at ?? now(), sale_id: null, note: null, ...m })
+  let row = db.stock.find((r) => r.category_id === m.category_id && r.material === m.material)
+  if (!row) db.stock.push((row = { category_id: m.category_id, material: m.material, qty: 0 }))
+  row.qty = (row.qty as number) + m.delta
+}
+
+// --- Made-up history: initial stock 45 days ago, then 2–7 sales a day. ---
+;(() => {
+  let seed = 42
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31)
+  const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)]
+  const DAY = 86_400_000
+  const start = Date.now() - 45 * DAY
+  for (const c of db.categories) {
+    if (!c.tracks_stock) continue
+    for (const m of c.materials as string[]) {
+      addMovement({ category_id: c.id, material: m, delta: 12 + Math.floor(rnd() * 20), reason: 'restock', user_id: OWNER, note: 'Inventario inicial', created_at: new Date(start).toISOString() })
+    }
+  }
+  for (let d = 44; d >= 0; d--) {
+    const n = 2 + Math.floor(rnd() * 6)
+    for (let i = 0; i < n; i++) {
+      // Between 09:00 and 18:00 Managua (15:00–24:00 UTC), and never in the future.
+      const dayStart = new Date(Date.now() - d * DAY)
+      dayStart.setUTCHours(15, 0, 0, 0)
+      const at = dayStart.getTime() + rnd() * 9 * 3600_000
+      if (at > Date.now()) continue
+      const cat = pick(db.categories.filter((c) => c.id !== 9 || rnd() < 0.3))
+      const material = pick(cat.materials as string[])
+      const usd = rnd() < 0.15
+      const price = material === 'gold' ? db.metal_prices[1] : material === 'silver' ? db.metal_prices[3] : null
+      const grams = price ? Math.round((1 + rnd() * 8) * 10) / 10 : null
+      const suggestedNio = price && grams ? grams * (price.price_per_gram as number) : 200 + Math.round(rnd() * 30) * 50
+      const amount = Math.round((usd ? suggestedNio / 36.6 : suggestedNio) * (0.9 + rnd() * 0.2) * 100) / 100
+      const sale: Row = {
+        id: db.sales.length + 1,
+        created_at: new Date(at).toISOString(),
+        category_id: cat.id,
+        material,
+        product_name: rnd() < 0.3 ? pick(['Cadena cubana', 'Argollas', 'Anillo de compromiso', 'Esclava', 'Bolsita']) : null,
+        quantity: rnd() < 0.85 ? 1 : 2,
+        amount,
+        currency: usd ? 'USD' : 'NIO',
+        payment_method: rnd() < 0.65 ? 'cash' : 'card',
+        seller_id: rnd() < 0.6 ? EMP : OWNER,
+        metal_price_id: price?.id ?? null,
+        purity: price?.purity ?? null,
+        grams,
+        price_per_gram: price?.price_per_gram ?? null,
+        exchange_rate: usd ? 36.6 : null,
+        suggested_amount: price && grams ? Math.round((usd ? suggestedNio / 36.6 : suggestedNio) * 100) / 100 : null,
+        voided: false,
+        void_reason: null,
+      }
+      db.sales.push(sale)
+      if (cat.tracks_stock) addMovement({ category_id: cat.id, material, delta: -(sale.quantity as number), reason: 'sale', user_id: sale.seller_id, sale_id: sale.id, created_at: sale.created_at as string })
+    }
+  }
+  db.sales.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).forEach((x, i) => (x.id = i + 1))
+})()
 
 const json = (body: unknown, status = 200) =>
   new Response(body === null ? null : JSON.stringify(body), {
@@ -80,7 +147,7 @@ const isOwner = (uid: string | null) => profileOf(uid)?.role === 'owner' && prof
 function query(rows: Row[], params: URLSearchParams): Row[] {
   let out = rows
   for (const [key, value] of params) {
-    if (key === 'select' || key === 'order' || key === 'limit') continue
+    if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue
     const [op, ...rest] = value.split('.')
     const v = rest.join('.')
     out = out.filter((r) => {
@@ -103,7 +170,9 @@ function query(rows: Row[], params: URLSearchParams): Row[] {
       return 0
     })
   }
-  return out
+  const offset = Number(params.get('offset') ?? 0)
+  const limit = params.has('limit') ? Number(params.get('limit')) : Infinity
+  return out.slice(offset, offset + limit)
 }
 
 function recordSale(uid: string | null, p: Row): Response {
@@ -147,8 +216,10 @@ function recordSale(uid: string | null, p: Row): Response {
     exchange_rate: rate,
     suggested_amount: suggested,
     voided: false,
+    void_reason: null,
   }
   db.sales.push(sale)
+  if (cat.tracks_stock) addMovement({ category_id: cat.id, material, delta: -(sale.quantity as number), reason: 'sale', user_id: uid, sale_id: sale.id })
   return json(sale)
 }
 
@@ -181,6 +252,71 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
 
   // --- RPC ---
   if (path === '/rest/v1/rpc/record_sale') return recordSale(uid, body)
+  if (path.startsWith('/rest/v1/rpc/')) {
+    const err = (m: string) => json({ code: 'P0001', message: m }, 400)
+    if (!isOwner(uid)) return err('not_authorized')
+    const fn = path.slice('/rest/v1/rpc/'.length)
+    if (fn === 'sales_summary') {
+      const groups = new Map<string, Row>()
+      for (const s of db.sales) {
+        if (s.voided || String(s.created_at) < body.p_from || String(s.created_at) >= body.p_to) continue
+        const cat = db.categories.find((c) => c.id === s.category_id)!
+        const k = [s.category_id, s.material, s.payment_method, s.currency].join('|')
+        const g = groups.get(k) ?? { category_id: cat.id, category_name: cat.name, sort_order: cat.sort_order, material: s.material, payment_method: s.payment_method, currency: s.currency, sales_count: 0, items: 0, grams: null, total: 0 }
+        g.sales_count = (g.sales_count as number) + 1
+        g.items = (g.items as number) + (s.quantity as number)
+        if (s.grams != null) g.grams = ((g.grams as number) ?? 0) + (s.grams as number)
+        g.total = Math.round(((g.total as number) + (s.amount as number)) * 100) / 100
+        groups.set(k, g)
+      }
+      return json([...groups.values()].sort((a, b) => (a.sort_order as number) - (b.sort_order as number)).map((r) => { const { sort_order, ...rest } = r; void sort_order; return rest }))
+    }
+    if (fn === 'void_sale') {
+      const sale = db.sales.find((x) => x.id === body.p_sale_id)
+      if (!sale) return err('sale_not_found')
+      if (sale.voided) return err('already_voided')
+      Object.assign(sale, { voided: true, void_reason: body.p_reason || null, voided_by: uid, voided_at: now() })
+      const cat = db.categories.find((c) => c.id === sale.category_id)
+      if (cat?.tracks_stock) addMovement({ category_id: sale.category_id, material: sale.material, delta: sale.quantity as number, reason: 'void', user_id: uid, sale_id: sale.id })
+      return json(sale)
+    }
+    if (fn === 'adjust_stock') {
+      const cat = db.categories.find((c) => c.id === body.p_category_id)
+      if (!cat?.tracks_stock) return err('category_has_no_stock')
+      if (!(cat.materials as string[]).includes(body.p_material)) return err('invalid_material')
+      addMovement({ category_id: cat.id, material: body.p_material, delta: body.p_delta, reason: body.p_reason, user_id: uid, note: body.p_note || null })
+      return json(null, 204)
+    }
+    return json({ code: 'mock', message: `Not mocked: rpc ${fn}` }, 501)
+  }
+
+  // --- Edge Function: create-user ---
+  if (path === '/functions/v1/create-user') {
+    if (method === 'OPTIONS') return json(null, 204)
+    if (!uid) return json({ error: 'not_authenticated' }, 401)
+    if (!isOwner(uid)) return json({ error: 'not_authorized' }, 403)
+    const target = db.profiles.find((x) => x.id === body.user_id)
+    if (body.action === 'create') {
+      const username = String(body.username ?? '').trim().toLowerCase()
+      if (!/^[a-z0-9._-]{2,32}$/.test(username)) return json({ error: 'invalid_username' }, 400)
+      if (String(body.password ?? '').length < 6) return json({ error: 'weak_password' }, 400)
+      if (db.profiles.some((x) => x.username === username)) return json({ error: 'username_taken' }, 409)
+      const id = crypto.randomUUID()
+      db.profiles.push({ id, username, full_name: body.full_name || username, role: body.role === 'owner' ? 'owner' : 'employee', active: true, created_at: now() })
+      return json({ ok: true, user_id: id })
+    }
+    if (!target) return json({ error: 'invalid_user' }, 400)
+    if (body.action === 'reset_password') {
+      if (String(body.password ?? '').length < 6) return json({ error: 'weak_password' }, 400)
+      return json({ ok: true })
+    }
+    if (body.action === 'set_active') {
+      if (target.id === uid) return json({ error: 'cannot_deactivate_self' }, 400)
+      target.active = body.active === true
+      return json({ ok: true })
+    }
+    return json({ error: 'invalid_action' }, 400)
+  }
 
   // --- Tables ---
   const table = path.replace('/rest/v1/', '')
@@ -191,11 +327,21 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
   // RLS, as far as the UI can tell.
   if (table === 'profiles' && !isOwner(uid)) rows = rows.filter((r) => r.id === uid)
   if (table === 'sales' && !isOwner(uid)) rows = rows.filter((r) => r.seller_id === uid)
+  if ((table === 'stock' || table === 'inventory_movements') && !isOwner(uid)) rows = []
 
   if (method === 'GET') {
     let out = query(rows, url.searchParams)
-    if (table === 'sales') {
-      out = out.map((s) => ({ ...s, categories: { name: db.categories.find((c) => c.id === s.category_id)?.name } }))
+    const embedProfile = (id: unknown) => {
+      const p = profileOf(id as string)
+      return p ? { username: p.username, full_name: p.full_name } : null
+    }
+    if (table === 'sales' || table === 'inventory_movements') {
+      out = out.map((s) => ({
+        ...s,
+        categories: { name: db.categories.find((c) => c.id === s.category_id)?.name },
+        seller: embedProfile(s.seller_id),
+        profiles: embedProfile(s.user_id),
+      }))
     }
     if (single) return out.length === 1 ? json(out[0]) : json({ code: 'PGRST116', message: 'not one row' }, 406)
     return json(out)
@@ -205,7 +351,10 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
 
   if (method === 'PATCH') {
     const hit = query(rows, url.searchParams)
-    hit.forEach((r) => Object.assign(r, body, { updated_at: now() }))
+    if (table === 'categories' && body.name && db.categories.some((c) => !hit.includes(c) && String(c.name).toLowerCase() === String(body.name).toLowerCase())) {
+      return json({ code: '23505', message: 'duplicate key value' }, 409)
+    }
+    hit.forEach((r) => Object.assign(r, body, table === 'categories' ? {} : { updated_at: now() }))
     return json(hit)
   }
   if (method === 'POST' && table === 'metal_prices') {
@@ -213,6 +362,13 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
       return json({ code: '23505', message: 'duplicate key value' }, 409)
     }
     db.metal_prices.push({ id: db.metal_prices.length + 1, active: true, updated_at: now(), ...body })
+    return json(null, 201)
+  }
+  if (method === 'POST' && table === 'categories') {
+    if (db.categories.some((c) => String(c.name).toLowerCase() === String(body.name).toLowerCase())) {
+      return json({ code: '23505', message: 'duplicate key value' }, 409)
+    }
+    db.categories.push({ id: Math.max(...db.categories.map((c) => c.id as number)) + 1, active: true, ...body })
     return json(null, 201)
   }
   return json({ code: 'mock', message: `Not mocked: ${method} ${path}` }, 501)
