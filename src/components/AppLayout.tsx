@@ -43,7 +43,7 @@ export function AppLayout() {
 
         {isOwner && (
           <nav className="border-t border-stone-800">
-            <ul className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-2">
+            <ul className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {OWNER_LINKS.map((l) => (
                 <li key={l.to} className="shrink-0">
                   <NavLink

@@ -34,7 +34,13 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
     - `RequireRole.tsx`: route guard. `homePath` sends the owner to `/ventas` and employees to `/venta`.
     - `pages/Login.tsx`: the login screen.
     - `components/AppLayout.tsx`: black header with the JP logo top-left, user and logout top-right, and owner tabs.
-    - The other screens are `ComingSoon` placeholders.
+    - The user has logged in as the real owner `frankpolanco`. Dashboard-created accounts start inactive, so they need the `update public.profiles` SQL until the users Edge Function exists.
+  - Build step 5:
+    - `pages/NewSale.tsx`: the owner and employees use it. Category → material → purity + grams → suggested price + % chips → quantity, name, payment. "Mis ventas de hoy" sits below it on phones and beside it on desktop.
+    - `pages/owner/Admin.tsx` + `PricesSection.tsx`: C$/g per purity, the active toggle, adding a purity, and the exchange rate.
+    - Data access is in `lib/api.ts`, pricing in `lib/pricing.ts` (it mirrors `record_sale`'s rounding), and Managua day ranges in `lib/periods.ts`.
+    - Ventas and Inventario are still `ComingSoon`.
+  - **Dev mock:** `src/dev/mockSupabase.ts` is an in-memory Supabase. Open the dev server with `?mock` (e.g. `http://localhost:5173/?mock#/login`) and log in as `dueno` (owner), `maria` (employee) or `inactivo`. Any password works except `mal`. It uses a separate storage key and URL, never touches the real project, and is excluded from production builds. Use it to verify UI work, because Claude has no real credentials. Extend it when new screens need new tables or RPCs.
   - Logo: the user's uploads are resized into `src/assets/logo-mark.png` (transparent JP mark), `src/assets/logo-full-dark.png` (full logo on black, used on the login screen), and `public/favicon.png`, `apple-touch-icon.png` and `pwa-*.png`. Brand gold is in `@theme` in `src/index.css` (`gold-200`…`gold-700`).
   - `docs/SETUP.md`.
   - Build step 2, the scaffold: Vite 8, React 19, TypeScript 7, Tailwind 4 (`@tailwindcss/vite`), `react-router` 8 (HashRouter), `vite-plugin-pwa` 2, `@supabase/supabase-js`, Recharts and oxlint. Vite `base` is `./`. The Supabase keys are in `.env.local`, which is gitignored.
@@ -43,6 +49,6 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - The repo's git identity is set locally to the GitHub noreply address, not the global config.
 - Dev server: `.claude/launch.json` has the config `dev` on port 5173.
 - **Next steps:**
-  1. The user logs in as the owner to check the header and redirect. Claude can't, because it has no real credentials.
-  2. Build step 5: the Precios admin screen, then Nueva venta.
+  1. The user sets the real gold/silver prices and the exchange rate in Administración, then tries a real sale.
+  2. Remaining build steps: 6 (Ventas + Caja de hoy), 7 (Inventario), 8 (categories + users Edge Function, so new employees need no SQL), 9 (deploy to Pages).
 - GitHub repo: https://github.com/Smitty234/joyeria-los-polanco (public, `main` pushed).

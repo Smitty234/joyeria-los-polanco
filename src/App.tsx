@@ -1,12 +1,14 @@
 import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router'
 import { AuthProvider } from './auth/AuthProvider'
-import { homePath, useAuth } from './auth/useAuth'
 import { RequireRole } from './auth/RequireRole'
+import { homePath, useAuth } from './auth/useAuth'
 import { AppLayout } from './components/AppLayout'
 import { FullScreenLoading } from './components/FullScreenLoading'
 import { es } from './i18n/es'
 import ComingSoon from './pages/ComingSoon'
 import Login from './pages/Login'
+import NewSale from './pages/NewSale'
+import Admin from './pages/owner/Admin'
 
 /** "/" sends each role to its own home screen. */
 function HomeRedirect() {
@@ -30,7 +32,8 @@ export default function App() {
               </RequireRole>
             }
           >
-            <Route path="/venta" element={<ComingSoon title={es.nav.newSale} />} />
+            {/* Employees and the owner. */}
+            <Route path="/venta" element={<NewSale />} />
 
             <Route
               element={
@@ -41,7 +44,7 @@ export default function App() {
             >
               <Route path="/ventas" element={<ComingSoon title={es.nav.sales} />} />
               <Route path="/inventario" element={<ComingSoon title={es.nav.inventory} />} />
-              <Route path="/admin" element={<ComingSoon title={es.nav.admin} />} />
+              <Route path="/admin" element={<Admin />} />
             </Route>
           </Route>
 
