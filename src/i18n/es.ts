@@ -20,6 +20,12 @@ export const es = {
     card: 'Tarjeta',
   },
 
+  material: {
+    gold: 'Oro',
+    silver: 'Plata',
+    other: 'Otro',
+  },
+
   common: {
     loading: 'Cargando…',
     save: 'Guardar',
@@ -35,6 +41,7 @@ export const es = {
 
 export type Currency = 'NIO' | 'USD'
 export type PaymentMethod = keyof typeof es.payment
+export type Material = keyof typeof es.material
 
 // Symbols shown before amounts (Intl's es-NI output is "C$1,250.00" / "USD 1,250.00").
 export const currencySymbol: Record<Currency, string> = {

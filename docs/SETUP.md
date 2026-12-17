@@ -33,8 +33,11 @@ Dashboard → **Authentication → Sign In / Providers**:
 - **Allow new users to sign up**: OFF (only the owner creates accounts).
 
 ### Run the database schema
-Dashboard → **SQL Editor → New query** → paste the whole content of
-`supabase/migrations/0001_init.sql` → **Run**. It should say "Success. No rows returned".
+Dashboard → **SQL Editor → New query** → paste the whole content of each file below, **in order**, → **Run**.
+Each should say "Success. No rows returned".
+1. `supabase/migrations/0001_init.sql`
+2. `supabase/migrations/0002_grants.sql`
+3. `supabase/migrations/0003_metals_materials.sql`. It must run before any sale is recorded.
 
 ### Create the owner account
 1. Dashboard → **Authentication → Users → Add user → Create new user**
@@ -47,6 +50,10 @@ Dashboard → **SQL Editor → New query** → paste the whole content of
       set role = 'owner', active = true, full_name = 'Nombre del dueño'
     where username = 'polanco';
    ```
+
+### Gold and silver prices
+Once the app is running, the owner sets the C$ price per gram for each purity and the exchange rate under
+**Administración → Precios**. Until then, gold and silver sales have no suggested price, and the seller types the price by hand.
 
 ### Copy the API keys
 Dashboard → **Project Settings → API** (or "Data API"/"API Keys"):

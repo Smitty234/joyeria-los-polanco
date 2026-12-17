@@ -3,11 +3,12 @@
 ## Context
 Joyería Los Polanco, a jewellery shop in Nicaragua, records every sale and every stock change on paper. We want a free (or nearly free) private web app the staff can use on a laptop or a phone, with:
 - **Owner/Manager**: full access. Sales dashboard by category and payment type for a chosen day, week, month or year. Inventory dashboard with stock counts per category. Manages categories and employee accounts.
-- **Employee**: records a sale only (category, optional product name, quantity, price, currency, cash or card).
+- **Employee**: records a sale only (category, material, optional product name, quantity, grams for gold/silver, price, currency, cash or card).
 - Everything is tracked by **category**, never by individual product. Categories have **no preset prices**.
+- **Materials (added 2026-12-17):** every sale is **gold, silver or other**. Gold and silver are priced by weight. The owner keeps a **price per gram in C$** for each purity (gold 10K/14K/18K, silver 925; more can be added) and one **C$-per-US$ exchange rate**. A gold or silver sale asks for the purity and grams, and suggests `grams × price per gram`, converted to US$ if the sale is in US$. The price stays editable, with quick buttons **−20 −15 −10 −5 +5 +10 +15 +20 %** applied to the suggested price. An "other" sale is just a typed price.
 - **The UI is in Spanish. Code, comments and docs are in English.**
 
-Decisions already made: Supabase for the backend. A sale subtracts its quantity from the category's stock. Both C$ (NIO) and USD are supported. Each employee has their own login.
+Decisions already made: Supabase for the backend. A sale subtracts its quantity from the stock of its **category + material**. Both C$ (NIO) and USD are supported. Each employee has their own login.
 
 ## Architecture ($0/month)
 | Layer | Choice | Why |
@@ -23,21 +24,25 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 2. Supabase pauses a free project after 7 days with no activity, for example if the shop closes for Semana Santa or Christmas. A small GitHub Actions cron job will ping it daily so that never happens.
 3. Supabase free has no downloadable backups, so the owner gets an **"Exportar a CSV"** button.
 
-## Data model (`supabase/migrations/0001_init.sql`)
+## Data model (`supabase/migrations/0001`–`0003`)
+`0001_init.sql` is the base. `0002_grants.sql` adds table privileges, which newer Supabase projects don't grant by default. `0003_metals_materials.sql` adds materials, metal prices and stock per material.
 - `profiles`: `id` (= auth user id), `full_name`, `username`, `role` ('owner' | 'employee'), `active`
-- `categories`: `id`, `name`, `sort_order`, `active`, `stock_qty int default 0`. Seeded with: Anillos, Cadenas, Aretes, Pulseras, Dijes, Relojes, Otros. The owner can edit the list.
-- `sales`: `id`, `created_at`, `category_id`, `product_name` (nullable), `quantity` (default 1), `amount` (total charged, numeric), `currency` ('NIO' | 'USD'), `payment_method` ('cash' | 'card'), `seller_id`, `voided`, `voided_by`, `voided_at`, `void_reason`
-- `inventory_movements`: `id`, `created_at`, `category_id`, `delta`, `reason` ('sale' | 'restock' | 'adjustment' | 'void'), `sale_id`, `user_id`, `note`. This is the audit trail. A trigger keeps `categories.stock_qty` in sync.
+- `categories`: `id`, `name`, `sort_order`, `active`, `materials text[]` (a subset of gold/silver/other; which material buttons the sale screen shows), `tracks_stock` (false for the repair service). Seeded with Collares, Aretes, Anillos, Pulseras, Relojes, Lentes de sol, Dijes (all three materials), Material de empaque (other only) and Servicio y reparación (all three, no stock). The owner can edit the list.
+- `metal_prices`: `id`, `metal` ('gold' | 'silver'), `purity` ('10K', '14K', '18K', '925', …), `price_per_gram` (C$, null until set), `sort_order`, `active`, `updated_at`, `updated_by`. Every active user can read it; only the owner can change it.
+- `app_settings` (single row): `exchange_rate` (C$ per 1 US$), `updated_at`, `updated_by`.
+- `sales`: `id`, `created_at`, `category_id`, `material`, `product_name` (nullable), `quantity` (default 1), `amount` (total charged, numeric), `currency` ('NIO' | 'USD'), `payment_method` ('cash' | 'card'), `seller_id`, `voided`, `voided_by`, `voided_at`, `void_reason`. Gold/silver sales also store `metal_price_id`, `purity`, `grams`, and snapshots of `price_per_gram`, `exchange_rate` and `suggested_amount`, so the owner can see discounts and later price changes don't rewrite history.
+- `stock`: `category_id`, `material`, `qty`. One row per category × material; a missing row means 0. A trigger keeps it in sync from the movements.
+- `inventory_movements`: `id`, `created_at`, `category_id`, `material`, `delta`, `reason` ('sale' | 'restock' | 'adjustment' | 'void'), `sale_id`, `user_id`, `note`. This is the audit trail.
 
 **RPC functions (security definer, atomic):**
-- `record_sale(...)`: inserts the sale and its −qty movement together. Stock may go negative, which shows as a warning in the UI because the starting counts may be imperfect.
-- `void_sale(id, reason)`: owner only. Marks the sale as voided and restores the stock.
-- `adjust_stock(category_id, delta, reason, note)`: owner only. Used for restocks and corrections.
-- `sales_summary(from, to)`: returns totals grouped by category × payment method × currency (count, quantity, sum).
+- `record_sale(category_id, material, amount, currency, payment_method, quantity, product_name, metal_price_id, grams)`: checks that the category offers the material. For gold/silver it requires grams and a matching purity, and computes the suggested amount on the server from the current price. It inserts the sale and, if the category tracks stock, its −qty movement, together. Stock may go negative, which shows as a warning in the UI because the starting counts may be imperfect.
+- `void_sale(id, reason)`: owner only. Marks the sale as voided and reverses its stock movement, if there was one.
+- `adjust_stock(category_id, material, delta, reason, note)`: owner only. Used for restocks ("upon buying") and corrections.
+- `sales_summary(from, to)`: owner only. Returns totals grouped by category × material × payment method × currency (count, quantity, grams, sum).
 
 **Row-Level Security:**
-- Employees can read categories, record sales through the RPC, and read **their own** sales.
-- The owner can read and write everything.
+- Employees can read categories, metal prices and the exchange rate, record sales through the RPC, and read **their own** sales.
+- The owner can read and write everything. Stock and movements are owner-only.
 - `is_owner()` is a helper function.
 - Times are reported in **America/Managua** (UTC−6). Weeks start on Monday.
 
@@ -45,15 +50,26 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 
 ## Screens (Spanish UI, strings centralized in `src/i18n/es.ts`)
 - **Iniciar sesión** (log in): username and password.
-- **Nueva venta** (employee and owner, home screen for employees). Big touch-friendly category tiles, then optional "Nombre del producto (opcional)", quantity stepper, price, C$/USD toggle, **Efectivo / Tarjeta** buttons, then "Registrar venta". A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
+- **Nueva venta** (employee and owner, home screen for employees):
+  1. Big touch-friendly category tiles.
+  2. **Oro / Plata / Otro** buttons, showing only the materials the category offers.
+  3. For Oro/Plata: purity buttons (10K / 14K / 18K, or 925) and "Gramos". The screen shows "Precio sugerido" (grams × price per gram, converted with the exchange rate when US$ is selected).
+  4. Price field, pre-filled with the suggestion and still editable, with chips **−20 −15 −10 −5 +5 +10 +15 +20 %** of the suggested price.
+  5. Optional "Nombre del producto (opcional)", quantity stepper, C$/USD toggle, **Efectivo / Tarjeta**, then "Registrar venta".
+
+  If the owner hasn't set the price for a purity yet (or the exchange rate for a US$ sale), the screen says so and the price is typed by hand. A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
 - **Ventas** (owner dashboard):
+  - **"Caja de hoy" card at the top, always showing today**: cash in C$ and in US$ (to count the drawer), card in C$ and in US$, and the number of sales.
   - Period selector (Día / Semana / Mes / Año) with a date picker and ◀ ▶ navigation.
   - Summary cards per currency: total, number of sales, cash vs card.
-  - Table of categories × Efectivo/Tarjeta, with totals per currency.
+  - Table of categories × Efectivo/Tarjeta, with totals per currency and a breakdown by material (Oro / Plata / Otro, with grams sold).
   - Bar chart by category and pie chart of cash vs card.
-  - Sales list with a seller filter, an "Anular" (void) action and a CSV export.
-- **Inventario** (owner dashboard): stock count per category with a low/negative warning, a grand total, "Agregar stock" and "Ajustar" dialogs, and the movement history.
-- **Administración** (owner): manage categories (add, rename, reorder, deactivate) and users (create employees, reset passwords, deactivate).
+  - Sales list with a seller filter, an "Anular" (void) action and a CSV export. It shows grams, purity, and suggested vs charged price.
+- **Inventario** (owner dashboard): stock per category, split into Oro / Plata / Otro, with a low/negative warning and totals. "Agregar stock" (restock when the owner buys pieces) and "Ajustar" dialogs both ask for category + material. Movement history.
+- **Administración** (owner):
+  - **Precios del oro y la plata**: price per gram in C$ for each purity (add a purity, deactivate one), and the exchange rate C$ per US$. Each shows when it was last updated.
+  - Categories: add, rename, reorder, deactivate, choose which materials each offers, and whether it tracks stock.
+  - Users: create employees, reset passwords, deactivate.
 
 Formatting: `Intl.NumberFormat('es-NI')` shows `C$ 1,250.00` and `US$ 45.00`. Dates use the `es-NI` locale.
 
@@ -81,10 +97,10 @@ Note: the working folder is synced by OneDrive, and syncing `node_modules` can b
 2. **Scaffold:** Vite + React + TS + Tailwind + Router + PWA, the `es.ts` strings file, `git init`, and the first commit.
 3. **Database:** write `0001_init.sql` (tables, triggers, RLS, RPCs, seed categories). You paste it into the Supabase SQL editor. Then create the owner account.
 4. **Auth:** login page, session handling, role-based routing.
-5. **Nueva venta** screen and "Mis ventas de hoy".
-6. **Ventas** dashboard: period picker, summary cards, table, charts, void, CSV export.
-7. **Inventario** dashboard: stock list, restock and adjust, history.
-8. **Administración:** categories plus the users Edge Function.
+5. **Precios** admin (metal prices + exchange rate), then the **Nueva venta** screen with materials, grams, suggested price and % chips, then "Mis ventas de hoy".
+6. **Ventas** dashboard: "Caja de hoy" card, period picker, summary cards, table, charts, void, CSV export.
+7. **Inventario** dashboard: stock per category × material, restock and adjust, history.
+8. **Administración:** categories (materials, tracks stock) plus the users Edge Function.
 9. **Deploy:** GitHub Actions to Pages, keep-alive cron, repo secrets for the Supabase URL and key.
 10. **Polish:** PWA icons and install, phone layout pass, Spanish staff guide. Later, if the shop's internet is unreliable: an offline sale queue.
 
@@ -93,8 +109,9 @@ Note: the working folder is synced by OneDrive, and syncing `node_modules` can b
 - Log in as an owner and an employee test account:
   - The employee only sees Nueva venta.
   - Trying an owner RPC or another person's sales as the employee is rejected (RLS check).
-- Record sales in several categories, currencies and payment types. Confirm that:
-  - The dashboard totals match by hand for Día, Semana, Mes and Año.
-  - Stock goes down after a sale and comes back after a void.
+- Record sales in several categories, materials, currencies and payment types. Confirm that:
+  - The dashboard totals and "Caja de hoy" match by hand for Día, Semana, Mes and Año.
+  - Stock goes down for the right category + material after a sale and comes back after a void. A service sale doesn't touch stock.
+  - A gold sale's suggested price equals grams × price per gram (÷ the exchange rate in US$), and the % chips give the expected amounts.
 - Check that a sale made at 11:30 pm Managua time lands on the correct day.
 - `npm run build` succeeds, then after a push to `main` the GitHub Pages URL loads and works on a real phone.

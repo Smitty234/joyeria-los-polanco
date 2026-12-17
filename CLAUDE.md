@@ -13,16 +13,22 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - **Backend:** Supabase free tier (Postgres, Auth, RLS, and one Edge Function `create-user` for owner-managed accounts).
 - **Hosting:** GitHub Pages through GitHub Actions on push to `main`, plus a daily keep-alive cron so Supabase doesn't pause. **Cost must stay at $0.**
 - **Tracking is per category only.** There are no individual products and no preset prices. The product name on a sale is optional.
-- **A sale subtracts its quantity from the category's stock.** Only the owner can void a sale, which restores the stock.
+- **Each sale has a material: gold, silver or other** (added 2026-12-17). Each category lists the materials it offers, and the owner can change them.
+  - The owner sets a **price per gram in C$ per purity** (gold 10K/14K/18K, silver 925; more can be added) and a **C$-per-US$ exchange rate**.
+  - A gold or silver sale asks for purity + grams and suggests grams × price (÷ the rate for US$). The price stays editable, with ±5/10/15/20 % chips on the suggested price.
+  - An "other" sale is a typed price.
+- **Stock is per category × material.** A sale subtracts its quantity. The owner adds stock when buying ("Agregar stock"). Only the owner can void a sale, which restores the stock. "Servicio y reparación" has `tracks_stock = false`.
+- **The owner sees "Caja de hoy"**, today's cash and card totals per currency, so the drawer can be counted.
 - **Each staff member has their own login:** a username mapped to `<username>@lospolanco.app`, with email confirmation off and public sign-up off.
 - **Roles:**
-  - `owner` has access to everything: the sales dashboard (Día/Semana/Mes/Año, by category × payment × currency), the inventory dashboard, and admin for categories and users.
+  - `owner` has access to everything: the sales dashboard ("Caja de hoy", then Día/Semana/Mes/Año by category × material × payment × currency), the inventory dashboard, and admin for metal prices and the exchange rate, categories and users.
   - `employee` can only use "Nueva venta" and see their own sales for today.
 
 ## Status (last updated 2026-12-17)
 - Done:
   - `supabase/migrations/0001_init.sql`, the full schema, RLS, RPCs (`record_sale`, `void_sale`, `adjust_stock`, `sales_summary`) and seed categories. It has been run on the Supabase project `wvpjvqffasflhaoegpye`.
-  - `supabase/migrations/0002_grants.sql` grants table access to `authenticated`. This newer Supabase project doesn't grant it by default: anon got `42501 permission denied`. **The user still has to run it.**
+  - `supabase/migrations/0002_grants.sql` grants table access to `authenticated`. This newer Supabase project doesn't grant it by default: anon got `42501 permission denied`. The user has run it.
+  - `supabase/migrations/0003_metals_materials.sql` adds materials, `metal_prices`, `app_settings` (exchange rate), `stock` per category × material and the new category list, and rewrites `record_sale`, `void_sale`, `adjust_stock` and `sales_summary`. It was tested locally in PGlite with a Supabase auth stub (41 checks). **The user still has to run it.** New tables need explicit grants, as in 0002.
   - `docs/SETUP.md`.
   - Build step 2, the scaffold: Vite 8, React 19, TypeScript 7, Tailwind 4 (`@tailwindcss/vite`), `react-router` 8 (HashRouter), `vite-plugin-pwa` 2, `@supabase/supabase-js`, Recharts and oxlint. Vite `base` is `./`. The Supabase keys are in `.env.local`, which is gitignored.
   - `src/lib/format.ts`: `es-NI` Intl output is `C$1,250.00` / `USD 1,250.00`, so `formatMoney` builds `C$ 1,250.00` / `US$ 45.00` itself.
@@ -30,6 +36,6 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - The repo's git identity is set locally to the GitHub noreply address, not the global config.
 - Dev server: `.claude/launch.json` has the config `dev` on port 5173.
 - **Next steps:**
-  1. The user runs `0002_grants.sql` and creates the owner account (SETUP.md).
-  2. `gh repo create` (SETUP.md section 3) and push.
-  3. Build step 4: Auth (login page, session, role-based routing).
+  1. The user runs `0003_metals_materials.sql` and creates the owner account (SETUP.md).
+  2. Build step 4: Auth (login page, session, role-based routing).
+- GitHub repo: https://github.com/Smitty234/joyeria-los-polanco (public, `main` pushed).
