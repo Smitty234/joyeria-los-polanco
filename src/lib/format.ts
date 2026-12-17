@@ -1,0 +1,44 @@
+import { currencySymbol, type Currency } from '../i18n/es'
+
+export const LOCALE = 'es-NI'
+export const TIME_ZONE = 'America/Managua'
+
+const amountFormat = new Intl.NumberFormat(LOCALE, {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+/** "C$ 1,250.00", "US$ 45.00", "-C$ 50.00". */
+export function formatMoney(amount: number, currency: Currency): string {
+  const sign = amount < 0 ? '-' : ''
+  return `${sign}${currencySymbol[currency]} ${amountFormat.format(Math.abs(amount))}`
+}
+
+const dateFormat = new Intl.DateTimeFormat(LOCALE, {
+  dateStyle: 'medium',
+  timeZone: TIME_ZONE,
+})
+
+const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: TIME_ZONE,
+})
+
+const timeFormat = new Intl.DateTimeFormat(LOCALE, {
+  timeStyle: 'short',
+  timeZone: TIME_ZONE,
+})
+
+/** Dates are always shown in Managua time, whatever the device's time zone. */
+export function formatDate(value: Date | string): string {
+  return dateFormat.format(new Date(value))
+}
+
+export function formatDateTime(value: Date | string): string {
+  return dateTimeFormat.format(new Date(value))
+}
+
+export function formatTime(value: Date | string): string {
+  return timeFormat.format(new Date(value))
+}

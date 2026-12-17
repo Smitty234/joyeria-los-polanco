@@ -1,0 +1,65 @@
+# Setup Guide (developer)
+
+One-time setup for Joyería Los Polanco. Everything here is free.
+
+## 1. Install tools on your laptop
+
+Run in PowerShell (or download the installers from the websites if `winget` is blocked):
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+winget install Git.Git
+winget install GitHub.cli
+```
+
+Close and reopen the terminal/Claude app afterwards, then check:
+
+```powershell
+node -v; npm -v; git --version; gh --version
+```
+
+Then log in to GitHub from the CLI: `gh auth login` (choose GitHub.com → HTTPS → login with browser).
+
+## 2. Create the Supabase project
+
+1. Go to https://supabase.com → Sign in with GitHub → **New project**.
+2. Name: `joyeria-los-polanco`. Region: **East US (North Virginia)** (closest to Nicaragua). Set a strong database password and save it somewhere safe.
+3. Wait ~2 minutes for the project to start.
+
+### Auth settings
+Dashboard → **Authentication → Sign In / Providers**:
+- **Email** provider: enabled.
+- **Confirm email**: OFF (staff log in with a username; no real emails are sent).
+- **Allow new users to sign up**: OFF (only the owner creates accounts).
+
+### Run the database schema
+Dashboard → **SQL Editor → New query** → paste the whole content of
+`supabase/migrations/0001_init.sql` → **Run**. It should say "Success. No rows returned".
+
+### Create the owner account
+1. Dashboard → **Authentication → Users → Add user → Create new user**
+   - Email: `<username>@lospolanco.app` (e.g. `polanco@lospolanco.app`; the part before `@` is the login username)
+   - Password: choose one
+   - Tick **Auto Confirm User**
+2. SQL Editor → run (replace the values):
+   ```sql
+   update public.profiles
+      set role = 'owner', active = true, full_name = 'Nombre del dueño'
+    where username = 'polanco';
+   ```
+
+### Copy the API keys
+Dashboard → **Project Settings → API** (or "Data API"/"API Keys"):
+- **Project URL** → `VITE_SUPABASE_URL`
+- **anon / publishable key** → `VITE_SUPABASE_ANON_KEY`
+
+These two values are safe to use in the browser (Row-Level Security protects the data).
+**Never** put the `service_role` / secret key in the frontend or the repo.
+
+## 3. Create the GitHub repository
+
+```powershell
+gh repo create joyeria-los-polanco --public --source . --remote origin
+```
+
+(Public is required for free GitHub Pages. No secrets are stored in the code.)
