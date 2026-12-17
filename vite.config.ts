@@ -12,19 +12,21 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg'],
+      includeAssets: ['favicon.png', 'apple-touch-icon.png'],
       // The manifest is shown by the phone's OS, so its text is Spanish.
       manifest: {
         name: 'Joyería Los Polanco',
         short_name: 'Los Polanco',
         description: 'Ventas e inventario de Joyería Los Polanco',
         lang: 'es-NI',
-        theme_color: '#1c1917',
-        background_color: '#fafaf9',
+        theme_color: '#000000',
+        background_color: '#000000',
         display: 'standalone',
+        // Generated from the JP logo (gold mark on black).
         icons: [
-          // Placeholder; proper PNG icons come in the polish step.
-          { src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
     }),

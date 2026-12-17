@@ -28,7 +28,14 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - Done:
   - `supabase/migrations/0001_init.sql`, the full schema, RLS, RPCs (`record_sale`, `void_sale`, `adjust_stock`, `sales_summary`) and seed categories. It has been run on the Supabase project `wvpjvqffasflhaoegpye`.
   - `supabase/migrations/0002_grants.sql` grants table access to `authenticated`. This newer Supabase project doesn't grant it by default: anon got `42501 permission denied`. The user has run it.
-  - `supabase/migrations/0003_metals_materials.sql` adds materials, `metal_prices`, `app_settings` (exchange rate), `stock` per category × material and the new category list, and rewrites `record_sale`, `void_sale`, `adjust_stock` and `sales_summary`. It was tested locally in PGlite with a Supabase auth stub (41 checks). **The user still has to run it.** New tables need explicit grants, as in 0002.
+  - `supabase/migrations/0003_metals_materials.sql` adds materials, `metal_prices`, `app_settings` (exchange rate), `stock` per category × material and the new category list, and rewrites `record_sale`, `void_sale`, `adjust_stock` and `sales_summary`. It was tested locally in PGlite with a Supabase auth stub (41 checks), and the user has run it. New tables need explicit grants, as in 0002.
+  - Build step 4, auth:
+    - `src/auth/AuthProvider.tsx` and `useAuth.ts`: session plus profile; an inactive or missing profile is signed out with a notice.
+    - `RequireRole.tsx`: route guard. `homePath` sends the owner to `/ventas` and employees to `/venta`.
+    - `pages/Login.tsx`: the login screen.
+    - `components/AppLayout.tsx`: black header with the JP logo top-left, user and logout top-right, and owner tabs.
+    - The other screens are `ComingSoon` placeholders.
+  - Logo: the user's uploads are resized into `src/assets/logo-mark.png` (transparent JP mark), `src/assets/logo-full-dark.png` (full logo on black, used on the login screen), and `public/favicon.png`, `apple-touch-icon.png` and `pwa-*.png`. Brand gold is in `@theme` in `src/index.css` (`gold-200`…`gold-700`).
   - `docs/SETUP.md`.
   - Build step 2, the scaffold: Vite 8, React 19, TypeScript 7, Tailwind 4 (`@tailwindcss/vite`), `react-router` 8 (HashRouter), `vite-plugin-pwa` 2, `@supabase/supabase-js`, Recharts and oxlint. Vite `base` is `./`. The Supabase keys are in `.env.local`, which is gitignored.
   - `src/lib/format.ts`: `es-NI` Intl output is `C$1,250.00` / `USD 1,250.00`, so `formatMoney` builds `C$ 1,250.00` / `US$ 45.00` itself.
@@ -36,6 +43,6 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - The repo's git identity is set locally to the GitHub noreply address, not the global config.
 - Dev server: `.claude/launch.json` has the config `dev` on port 5173.
 - **Next steps:**
-  1. The user runs `0003_metals_materials.sql` and creates the owner account (SETUP.md).
-  2. Build step 4: Auth (login page, session, role-based routing).
+  1. The user logs in as the owner to check the header and redirect. Claude can't, because it has no real credentials.
+  2. Build step 5: the Precios admin screen, then Nueva venta.
 - GitHub repo: https://github.com/Smitty234/joyeria-los-polanco (public, `main` pushed).

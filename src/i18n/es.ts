@@ -32,12 +32,37 @@ export const es = {
     cancel: 'Cancelar',
     total: 'Total',
     error: 'Ocurrió un error. Intente de nuevo.',
+    comingSoon: 'Esta pantalla estará lista pronto.',
   },
 
-  home: {
-    comingSoon: 'La aplicación está en construcción.',
+  roles: {
+    owner: 'Dueño',
+    employee: 'Empleado',
+  },
+
+  login: {
+    title: 'Iniciar sesión',
+    username: 'Usuario',
+    password: 'Contraseña',
+    showPassword: 'Mostrar contraseña',
+    hidePassword: 'Ocultar contraseña',
+    submit: 'Ingresar',
+    submitting: 'Ingresando…',
+    forgot: '¿Olvidó su contraseña? Pídale al dueño que se la cambie.',
+  },
+
+  authError: {
+    invalidUsername: 'Escriba su usuario (solo letras, números, punto o guion).',
+    missingPassword: 'Escriba su contraseña.',
+    invalidCredentials: 'Usuario o contraseña incorrectos.',
+    network: 'No hay conexión. Revise el internet e intente de nuevo.',
+    inactive: 'Su cuenta está desactivada. Hable con el dueño.',
+    profileError: 'No se pudo cargar su cuenta. Intente de nuevo.',
+    unknown: 'Ocurrió un error. Intente de nuevo.',
   },
 } as const
+
+export type AuthErrorKey = keyof typeof es.authError
 
 export type Currency = 'NIO' | 'USD'
 export type PaymentMethod = keyof typeof es.payment

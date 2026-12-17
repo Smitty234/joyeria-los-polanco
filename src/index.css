@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Brand gold, sampled from the JP logo. */
+@theme {
+  --color-gold-200: #f7e3a1;
+  --color-gold-300: #f0cf6b;
+  --color-gold-400: #e4b83f;
+  --color-gold-500: #d0a024;
+  --color-gold-600: #ad8318;
+  --color-gold-700: #866412;
+}
+
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
