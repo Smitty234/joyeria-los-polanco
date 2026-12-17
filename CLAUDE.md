@@ -50,5 +50,6 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - Dev server: `.claude/launch.json` has the config `dev` on port 5173.
 - **Next steps:**
   1. The user sets the real gold/silver prices and the exchange rate in Administración, then tries a real sale.
-  2. Remaining build steps: 6 (Ventas + Caja de hoy), 7 (Inventario), 8 (categories + users Edge Function, so new employees need no SQL), 9 (deploy to Pages).
+  2. Remaining build steps: 6 (Ventas + Caja de hoy), 7 (Inventario), 8 (categories + users Edge Function, so new employees need no SQL), 9 (the rest of the deploy step: a daily keep-alive cron so Supabase does not pause).
 - GitHub repo: https://github.com/Smitty234/joyeria-los-polanco (public, `main` pushed).
+- **Live app:** https://smitty234.github.io/joyeria-los-polanco/. `.github/workflows/deploy.yml` lints, builds and publishes on every push to `main`. Repo secrets `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set. The Claude browser pane can't register service workers (even an empty one fails), so check PWA install and offline behaviour on a real phone, not in the pane.

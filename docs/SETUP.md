@@ -70,3 +70,25 @@ gh repo create joyeria-los-polanco --public --source . --remote origin
 ```
 
 (Public is required for free GitHub Pages. No secrets are stored in the code.)
+
+## 4. Publish with GitHub Pages
+
+Done once; after that every push to `main` publishes automatically (`.github/workflows/deploy.yml`).
+
+1. Save the two public Supabase values as repo secrets. Each command reads the value from `.env.local`:
+   ```powershell
+   (Select-String '^VITE_SUPABASE_URL=(.*)' .env.local).Matches.Groups[1].Value | gh secret set VITE_SUPABASE_URL
+   (Select-String '^VITE_SUPABASE_ANON_KEY=(.*)' .env.local).Matches.Groups[1].Value | gh secret set VITE_SUPABASE_ANON_KEY
+   ```
+2. Turn on Pages with GitHub Actions as the source:
+   ```powershell
+   gh api -X POST repos/Smitty234/joyeria-los-polanco/pages -f build_type=workflow
+   ```
+3. Push to `main` (or run the workflow from the Actions tab). The app is live at
+   **https://smitty234.github.io/joyeria-los-polanco/**
+
+### Install on a phone
+- **Android (Chrome):** open the link → menu ⋮ → **Instalar app** / **Agregar a pantalla principal**.
+- **iPhone (Safari):** open the link → Share button → **Agregar a inicio**.
+
+The app opens full-screen with the JP icon. After a new version is published, it updates itself the next time it's opened.
