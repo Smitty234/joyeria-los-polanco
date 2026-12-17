@@ -12,8 +12,9 @@ const render = () =>
     </StrictMode>,
   )
 
-if (MOCK_API) {
-  // Dev only (MOCK_API is false in builds, so this import is dropped).
+// `import.meta.env.DEV` is inlined as false in builds, so this branch and the
+// mock chunk are dropped from production.
+if (import.meta.env.DEV && MOCK_API) {
   void import('./dev/mockSupabase').then((m) => {
     m.installMockSupabase()
     render()
