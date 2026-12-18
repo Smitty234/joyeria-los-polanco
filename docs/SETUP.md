@@ -105,7 +105,12 @@ The app opens full-screen with the JP icon. After a new version is published, it
 passwords and deactivate accounts from the app. It needs two secrets that **you** type in (never paste them into a chat):
 
 1. **Access token:** supabase.com → your avatar → **Account preferences → Access Tokens → Generate new token**
-   (name it `github-actions`). Copy it, then run and paste it when asked:
+   (name it `github-actions`). Limit it to this project only, start from **No access**, and turn on:
+   - Project settings, API keys, API key secrets: **Read only** (for `supabase link`)
+   - Connection pooling: **Read only** (GitHub has no IPv6, so the CLI needs the IPv4 pooler address)
+   - Edge Functions: **Read and write** (to deploy `create-user`)
+
+   Expiry: up to 1 year. When it expires, make a new one the same way. Copy it, then run and paste it when asked:
    ```powershell
    gh secret set SUPABASE_ACCESS_TOKEN
    ```
