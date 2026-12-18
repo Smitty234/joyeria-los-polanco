@@ -42,6 +42,21 @@ jobs:
         with:
           version: latest
 
+      # GitHub runners have no IPv6, so the CLI must use Supabase's IPv4
+      # pooler. `supabase link` looks up its address quietly and gives up
+      # silently if the token can't read it; check first with a clear message.
+      - name: Check token can read the pooler settings
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/config/database/pooler")
+          echo "Pooler settings request: HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::The access token can't read the connection pooler settings (HTTP $code). Give it 'Connection pooling: Read only' (see docs/SETUP.md)."
+            exit 1
+          fi
+
       - name: Link project
         if: steps.check.outputs.skip != 'true'
         run: supabase link --project-ref "$PROJECT_REF"
