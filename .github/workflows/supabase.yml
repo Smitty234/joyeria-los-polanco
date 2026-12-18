@@ -48,13 +48,14 @@ jobs:
 
       # 0001-0003 were run by hand in the SQL editor before this workflow
       # existed; record them as applied so db push doesn't run them again.
+      # (Repair is safe to repeat. --remote: newer CLIs default to a local stack.)
       - name: Record hand-applied migrations
         if: steps.check.outputs.skip != 'true'
-        run: supabase migration repair --status applied 0001 0002 0003 || true
+        run: supabase migration repair --remote --status applied 0001 0002 0003
 
       - name: Apply new migrations
         if: steps.check.outputs.skip != 'true'
-        run: supabase db push --yes
+        run: supabase db push --remote --yes
 
       - name: Deploy Edge Function
         if: steps.check.outputs.skip != 'true'
