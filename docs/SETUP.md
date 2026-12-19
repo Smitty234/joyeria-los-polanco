@@ -92,9 +92,14 @@ Done once; after that every push to `main` publishes automatically (`.github/wor
 3. Push to `main` (or run the workflow from the Actions tab). The app is live at
    **https://smitty234.github.io/joyeria-los-polanco/**
 
-### Install on a phone
-- **Android (Chrome):** open the link → menu ⋮ → **Instalar app** / **Agregar a pantalla principal**.
-- **iPhone (Safari):** open the link → Share button → **Agregar a inicio**.
+### Install as an app (phone or computer)
+- **Computer (Chrome or Edge on Windows/Mac):** open the link. Click **Instalar app** in the app's header (or on the
+  login page), or the install icon at the right end of the address bar. In Edge it's also in menu ⋯ → **Aplicaciones →
+  Instalar este sitio como una aplicación**. It gets its own window, a Start-menu/Dock entry, and can be pinned to the
+  taskbar or desktop.
+- **Android (Chrome):** open the link → **Instalar la app en este dispositivo** on the login page, or menu ⋮ →
+  **Instalar app** / **Agregar a pantalla principal**.
+- **iPhone/iPad (Safari only):** open the link → Share button → **Agregar a inicio**. The login page shows this hint.
 
 The app opens full-screen with the JP icon. After a new version is published, it updates itself the next time it's opened.
 
@@ -128,7 +133,19 @@ Without the secrets the workflow only prints a warning.
 Dashboard → **Edge Functions → Deploy a new function → Via editor**, name it `create-user`, paste
 `supabase/functions/create-user/index.ts`, turn **off** "Verify JWT" (the function checks the caller itself), and deploy.
 
-## 6. Keep Supabase awake
+## 6. Make Susan the developer (once)
+
+The `developer` role (one person) can do everything the owner can, and is the only one who creates owners. Owners
+create employees. Accounts can't be promoted from the app, so this is done once by hand:
+1. In the app, the owner creates Susan's account in **Administración → Usuarios** (it starts as an employee), e.g.
+   username `susan`.
+2. Supabase → **SQL Editor**:
+   ```sql
+   update public.profiles set role = 'developer' where username = 'susan';
+   ```
+3. Susan logs out and in again. She now sees every screen, and new accounts she creates are owners.
+
+## 7. Keep Supabase awake
 
 Supabase pauses a free project after 7 days without activity (e.g. a holiday closure). `.github/workflows/keepalive.yml`
 calls `public.ping()` every day at 08:00 Managua time with the public key. It needs migration 0004 (section 5).

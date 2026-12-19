@@ -54,3 +54,11 @@ const time24Format = new Intl.DateTimeFormat(LOCALE, {
 export function formatTime24(value: Date | string): string {
   return time24Format.format(new Date(value))
 }
+
+const hourFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: TIME_ZONE })
+
+/** Part of the day in Managua, for "Buenos días / tardes / noches". */
+export function partOfDay(at: Date = new Date()): 'morning' | 'afternoon' | 'evening' {
+  const hour = Number(hourFormat.format(at))
+  return hour < 12 ? 'morning' : hour < 19 ? 'afternoon' : 'evening'
+}

@@ -4,7 +4,7 @@
 import { FunctionsHttpError } from '@supabase/supabase-js'
 import type { Currency, Material, PaymentMethod, SaleErrorKey, UserErrorKey } from '../i18n/es'
 import { supabase } from './supabase'
-import type { Profile, Role } from './types'
+import type { Profile } from './types'
 
 export type Metal = 'gold' | 'silver'
 
@@ -37,10 +37,12 @@ export interface Sale {
   amount: number
   currency: Currency
   payment_method: PaymentMethod
+  metal_price_id: number | null
   purity: string | null
   grams: number | null
   suggested_amount: number | null
   voided: boolean
+  edited_at: string | null
   categories: { name: string } | null
 }
 
@@ -86,6 +88,18 @@ export async function fetchExchangeRate(): Promise<{ rate: number | null; update
   return { rate: num(data.exchange_rate), updated_at: data.updated_at as string }
 }
 
+/** Everything the sale form needs: active categories and purities, and the exchange rate. */
+export interface SaleRefs {
+  categories: Category[]
+  prices: MetalPrice[]
+  rate: number | null
+}
+
+export async function loadSaleRefs(): Promise<SaleRefs> {
+  const [categories, prices, rate] = await Promise.all([fetchCategories(), fetchMetalPrices(), fetchExchangeRate()])
+  return { categories, prices, rate: rate.rate }
+}
+
 // --- Sales --------------------------------------------------------------------
 
 export interface NewSale {
@@ -120,24 +134,75 @@ export async function recordSale(s: NewSale): Promise<Sale> {
     p_metal_price_id: s.metalPriceId,
     p_grams: s.grams,
   })
-  if (error) {
-    const known = [
-      'not_authorized',
-      'invalid_category',
-      'invalid_material',
-      'invalid_grams',
-      'invalid_metal_price',
-      'grams_only_for_gold_or_silver',
-    ] as const
-    const key = known.find((k) => error.message?.includes(k))
-    if (key) throw new SaleError(key)
-    throw new SaleError(error.message?.toLowerCase().includes('fetch') ? 'network' : 'unknown')
-  }
+  if (error) throw toSaleError(error)
   return data as Sale
 }
 
+/** Maps an exception raised by record_sale / request_sale_edit to a message key. */
+function toSaleError(error: { message?: string }): SaleError {
+  const known: SaleErrorKey[] = [
+    'not_authorized',
+    'invalid_category',
+    'invalid_material',
+    'invalid_grams',
+    'invalid_metal_price',
+    'grams_only_for_gold_or_silver',
+    'invalid_amount',
+    'sale_not_found',
+    'sale_voided',
+    'edit_already_pending',
+  ]
+  const key = known.find((k) => error.message?.includes(k))
+  if (key) return new SaleError(key)
+  return new SaleError(error.message?.toLowerCase().includes('fetch') ? 'network' : 'unknown')
+}
+
+export type EditStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+
+/**
+ * Asks to correct a sale. For staff it waits for approval ('pending');
+ * for the owner or the developer it applies at once ('approved').
+ */
+export async function requestSaleEdit(saleId: number, s: NewSale, reason: string): Promise<EditStatus> {
+  const { data, error } = await supabase.rpc('request_sale_edit', {
+    p_sale_id: saleId,
+    p_category_id: s.categoryId,
+    p_material: s.material,
+    p_amount: s.amount,
+    p_currency: s.currency,
+    p_payment_method: s.paymentMethod,
+    p_quantity: s.quantity,
+    p_product_name: s.productName,
+    p_metal_price_id: s.metalPriceId,
+    p_grams: s.grams,
+    p_reason: reason,
+  })
+  if (error) throw toSaleError(error)
+  return (data as { status: EditStatus }).status
+}
+
+export interface EditState {
+  sale_id: number
+  status: EditStatus
+  review_note: string | null
+}
+
+/** The latest edit request of each of these sales (what staff see beside their sales). */
+export async function fetchEditStates(saleIds: number[]): Promise<Map<number, EditState>> {
+  const out = new Map<number, EditState>()
+  if (!saleIds.length) return out
+  const { data, error } = await supabase
+    .from('sale_edit_requests')
+    .select('sale_id, status, review_note, created_at')
+    .in('sale_id', saleIds)
+    .order('created_at')
+  if (error) throw error
+  for (const r of data as EditState[]) out.set(r.sale_id, r) // later rows win
+  return out
+}
+
 const SALE_COLUMNS =
-  'id, created_at, category_id, material, product_name, quantity, amount, currency, payment_method, purity, grams, suggested_amount, voided, categories(name)'
+  'id, created_at, category_id, material, product_name, quantity, amount, currency, payment_method, metal_price_id, purity, grams, suggested_amount, voided, edited_at, categories(name)'
 
 /** The given seller's sales in [from, to), newest first. */
 export async function fetchSalesBySeller(sellerId: string, from: Date, to: Date): Promise<Sale[]> {
@@ -221,10 +286,12 @@ export class UserAdminError extends Error {
   }
 }
 
+// The role of a new account follows the caller: the developer creates owners, owners create employees.
 type UserAction =
-  | { action: 'create'; username: string; full_name: string; password: string; role: Role }
+  | { action: 'create'; username: string; full_name: string; password: string }
   | { action: 'reset_password'; user_id: string; password: string }
   | { action: 'set_active'; user_id: string; active: boolean }
+  | { action: 'set_name'; user_id: string; full_name: string }
 
 /** Calls the create-user Edge Function (service key stays on the server). */
 export async function manageUser(body: UserAction): Promise<void> {
@@ -244,6 +311,7 @@ export async function manageUser(body: UserAction): Promise<void> {
       'not_authorized',
       'not_authenticated',
       'cannot_deactivate_self',
+      'invalid_name',
     ]
     throw new UserAdminError(known.find((k) => k === code) ?? 'unknown')
   }
@@ -325,7 +393,7 @@ export interface Movement {
   category_id: number
   material: Material
   delta: number
-  reason: 'sale' | 'restock' | 'adjustment' | 'void'
+  reason: 'sale' | 'restock' | 'adjustment' | 'void' | 'edit'
   note: string | null
   categories: { name: string } | null
   profiles: { username: string; full_name: string } | null
@@ -362,5 +430,86 @@ export async function adjustStock(
     p_reason: reason,
     p_note: note,
   })
+  if (error) throw error
+}
+
+// --- Owner / developer: notices ("Avisos") --------------------------------------------------
+
+/** Number of notices waiting (badge on the Avisos tab). */
+export async function fetchPendingNotices(): Promise<number> {
+  const { data, error } = await supabase.rpc('pending_notices')
+  if (error) throw error
+  const row = (data as { sale_edits: number; password_requests: number }[])[0]
+  return row ? Number(row.sale_edits) + Number(row.password_requests) : 0
+}
+
+export interface PendingEdit {
+  id: number
+  created_at: string
+  reason: string | null
+  category_id: number
+  material: Material
+  product_name: string | null
+  quantity: number
+  amount: number
+  currency: Currency
+  payment_method: PaymentMethod
+  purity: string | null
+  grams: number | null
+  category: { name: string } | null
+  requester: { username: string; full_name: string } | null
+  sale: Sale
+}
+
+export async function fetchPendingEdits(): Promise<PendingEdit[]> {
+  const { data, error } = await supabase
+    .from('sale_edit_requests')
+    .select(
+      `id, created_at, reason, category_id, material, product_name, quantity, amount, currency, payment_method, purity, grams,
+       category:categories(name),
+       requester:profiles!sale_edit_requests_requested_by_fkey(username, full_name),
+       sale:sales(${SALE_COLUMNS})`,
+    )
+    .eq('status', 'pending')
+    .order('created_at')
+  if (error) throw error
+  return (data as unknown as PendingEdit[]).map((r) => ({
+    ...r,
+    amount: Number(r.amount),
+    grams: num(r.grams),
+    sale: { ...r.sale, amount: Number(r.sale.amount), grams: num(r.sale.grams) },
+  }))
+}
+
+export async function reviewSaleEdit(id: number, approve: boolean, note: string): Promise<void> {
+  const { error } = await supabase.rpc('review_sale_edit', { p_request_id: id, p_approve: approve, p_note: note })
+  if (error) throw error
+}
+
+export interface PasswordRequest {
+  id: number
+  created_at: string
+  user_id: string
+  profile: { username: string; full_name: string; role: Profile['role'] } | null
+}
+
+export async function fetchPasswordRequests(): Promise<PasswordRequest[]> {
+  const { data, error } = await supabase
+    .from('password_requests')
+    .select('id, created_at, user_id, profile:profiles!password_requests_user_id_fkey(username, full_name, role)')
+    .eq('status', 'pending')
+    .order('created_at')
+  if (error) throw error
+  return data as unknown as PasswordRequest[]
+}
+
+export async function dismissPasswordRequest(id: number): Promise<void> {
+  const { error } = await supabase.rpc('dismiss_password_request', { p_request_id: id })
+  if (error) throw error
+}
+
+/** From the login page, without a session. Answers the same for any username. */
+export async function requestPasswordHelp(username: string): Promise<void> {
+  const { error } = await supabase.rpc('request_password_help', { p_username: username })
   if (error) throw error
 }

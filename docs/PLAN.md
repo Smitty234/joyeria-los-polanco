@@ -24,26 +24,30 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 2. Supabase pauses a free project after 7 days with no activity, for example if the shop closes for Semana Santa or Christmas. A small GitHub Actions cron job will ping it daily so that never happens.
 3. Supabase free has no downloadable backups, so the owner gets an **"Exportar a CSV"** button.
 
-## Data model (`supabase/migrations/0001`–`0003`)
+## Data model (`supabase/migrations/0001`–`0005`)
 `0001_init.sql` is the base. `0002_grants.sql` adds table privileges, which newer Supabase projects don't grant by default. `0003_metals_materials.sql` adds materials, metal prices and stock per material.
-- `profiles`: `id` (= auth user id), `full_name`, `username`, `role` ('owner' | 'employee'), `active`
+- `profiles`: `id` (= auth user id), `full_name`, `username`, `role` ('developer' | 'owner' | 'employee'; at most one developer), `active`. Only the Edge Function changes accounts.
 - `categories`: `id`, `name`, `sort_order`, `active`, `materials text[]` (a subset of gold/silver/other; which material buttons the sale screen shows), `tracks_stock` (false for the repair service). Seeded with Collares, Aretes, Anillos, Pulseras, Relojes, Lentes de sol, Dijes (all three materials), Material de empaque (other only) and Servicio y reparación (all three, no stock). The owner can edit the list.
 - `metal_prices`: `id`, `metal` ('gold' | 'silver'), `purity` ('10K', '14K', '18K', '925', …), `price_per_gram` (C$, null until set), `sort_order`, `active`, `updated_at`, `updated_by`. Every active user can read it; only the owner can change it.
 - `app_settings` (single row): `exchange_rate` (C$ per 1 US$), `updated_at`, `updated_by`.
 - `sales`: `id`, `created_at`, `category_id`, `material`, `product_name` (nullable), `quantity` (default 1), `amount` (total charged, numeric), `currency` ('NIO' | 'USD'), `payment_method` ('cash' | 'card'), `seller_id`, `voided`, `voided_by`, `voided_at`, `void_reason`. Gold/silver sales also store `metal_price_id`, `purity`, `grams`, and snapshots of `price_per_gram`, `exchange_rate` and `suggested_amount`, so the owner can see discounts and later price changes don't rewrite history.
 - `stock`: `category_id`, `material`, `qty`. One row per category × material; a missing row means 0. A trigger keeps it in sync from the movements.
-- `inventory_movements`: `id`, `created_at`, `category_id`, `material`, `delta`, `reason` ('sale' | 'restock' | 'adjustment' | 'void'), `sale_id`, `user_id`, `note`. This is the audit trail.
+- `inventory_movements`: `id`, `created_at`, `category_id`, `material`, `delta`, `reason` ('sale' | 'restock' | 'adjustment' | 'void' | 'edit'), `sale_id`, `user_id`, `note`. This is the audit trail.
+- `sale_edit_requests` (0005): a corrected copy of a sale's fields, `reason`, `status` ('pending' | 'approved' | 'rejected' | 'cancelled'), reviewer and note, and `previous` (the sale before an approved edit). One pending request per sale. `sales` gains `edited_at`, `edited_by`.
+- `password_requests` (0005): "forgot password" notices from the login page: `user_id`, `status` ('pending' | 'done' | 'dismissed'). One pending per user.
 
 **RPC functions (security definer, atomic):**
 - `record_sale(category_id, material, amount, currency, payment_method, quantity, product_name, metal_price_id, grams)`: checks that the category offers the material. For gold/silver it requires grams and a matching purity, and computes the suggested amount on the server from the current price. It inserts the sale and, if the category tracks stock, its −qty movement, together. Stock may go negative, which shows as a warning in the UI because the starting counts may be imperfect.
 - `void_sale(id, reason)`: owner only. Marks the sale as voided and reverses its stock movement, if there was one.
 - `adjust_stock(category_id, material, delta, reason, note)`: owner only. Used for restocks ("upon buying") and corrections.
+- `request_sale_edit(sale_id, …same fields as record_sale…, reason)`: staff may correct only their own sales and the request waits for approval; for the owner or developer it applies at once. `review_sale_edit(id, approve, note)` (owner/developer) approves or rejects; approving moves only the stock difference. `void_sale` reverses whatever stock the sale holds after edits.
+- `request_password_help(username)`: callable without a session; answers the same for any username. `dismiss_password_request(id)` and `pending_notices()` serve the "Avisos" screen.
 - `sales_summary(from, to)`: owner only. Returns totals grouped by category × material × payment method × currency (count, quantity, grams, sum).
 
 **Row-Level Security:**
 - Employees can read categories, metal prices and the exchange rate, record sales through the RPC, and read **their own** sales.
 - The owner can read and write everything. Stock and movements are owner-only.
-- `is_owner()` is a helper function.
+- `is_owner()` means owner **or developer**; `is_developer()` and `can_manage_user(id)` (developer → owners and employees, owner → employees) are the other helpers.
 - Times are reported in **America/Managua** (UTC−6). Weeks start on Monday.
 
 **Logins:** staff log in with a **username + password**. Internally the username maps to `username@lospolanco.app` with email confirmation turned off, because older staff may not have email. The Edge Function `create-user` lets the owner create and deactivate employees from the app. It checks that the caller is the owner and uses the service key on the server, never in the browser.
@@ -69,7 +73,9 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 - **Administración** (owner):
   - **Precios del oro y la plata**: price per gram in C$ for each purity (add a purity, deactivate one), and the exchange rate C$ per US$. Each shows when it was last updated.
   - Categories: add, rename, reorder, deactivate, choose which materials each offers, and whether it tracks stock.
-  - Users: create employees, reset passwords, deactivate.
+  - Users: create accounts (the developer creates owners, owners create employees), change names, reset passwords, deactivate.
+- **Avisos** (owner/developer, with a count badge on the tab): sale corrections to approve or reject (before/after table) and forgotten-password requests ("Darle contraseña nueva" clears the notice).
+- After logging in, everyone sees "¡Hola, {nombre}! Buenos días/tardes/noches…"; the header keeps "Hola, {nombre}".
 
 Formatting: `Intl.NumberFormat('es-NI')` shows `C$ 1,250.00` and `US$ 45.00`. Dates use the `es-NI` locale.
 

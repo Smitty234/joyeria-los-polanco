@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { EditSaleDialog } from '../../components/EditSaleDialog'
 import { Modal } from '../../components/Modal'
 import { Toast } from '../../components/Toast'
 import { useToast } from '../../components/useToast'
@@ -104,6 +105,7 @@ export default function SalesDashboard() {
   const [sellerId, setSellerId] = useState('')
   const [version, setVersion] = useState(0) // bumped after a void to reload everything
   const [voiding, setVoiding] = useState<OwnerSale | null>(null)
+  const [editing, setEditing] = useState<OwnerSale | null>(null)
   const { toast, show, hide } = useToast()
 
   const { from, to } = periodRange(kind, anchor)
@@ -143,7 +145,21 @@ export default function SalesDashboard() {
         showDate={kind !== 'day'}
         fileLabel={toDateInput(from)}
         onVoid={setVoiding}
+        onEdit={setEditing}
       />
+
+      {editing && (
+        <EditSaleDialog
+          sale={editing}
+          manager
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null)
+            setVersion((v) => v + 1)
+            show(es.sale.editSaved)
+          }}
+        />
+      )}
 
       {voiding && (
         <VoidDialog
@@ -459,6 +475,7 @@ function SalesList({
   showDate,
   fileLabel,
   onVoid,
+  onEdit,
 }: {
   sales: OwnerSale[] | undefined
   loading: boolean
@@ -469,6 +486,7 @@ function SalesList({
   showDate: boolean
   fileLabel: string
   onVoid: (s: OwnerSale) => void
+  onEdit: (s: OwnerSale) => void
 }) {
   function exportCsv() {
     if (!sales) return
@@ -543,6 +561,9 @@ function SalesList({
                   {showDate ? formatDateTime(s.created_at) : formatTime(s.created_at)} · {s.seller?.full_name || s.seller?.username}
                   {s.product_name && ` · ${s.product_name}`}
                 </div>
+                {s.edited_at && !s.voided && (
+                  <div className="mt-1 text-xs font-semibold text-emerald-800">✓ {es.dashboard.editedTag}</div>
+                )}
                 {s.voided && (
                   <div className="mt-1 text-xs font-semibold uppercase tracking-wide text-red-700">
                     {es.dashboard.voidedTag}
@@ -554,13 +575,22 @@ function SalesList({
                 <div className={`font-semibold tabular-nums ${s.voided ? 'line-through' : 'text-stone-900'}`}>{formatMoney(s.amount, s.currency)}</div>
                 <div className="text-xs text-stone-500">{es.payment[s.payment_method]}</div>
                 {!s.voided && (
-                  <button
-                    type="button"
-                    onClick={() => onVoid(s)}
-                    className="mt-1 rounded-md px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                  >
-                    {es.dashboard.void}
-                  </button>
+                  <div className="mt-1 flex justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onEdit(s)}
+                      className="rounded-md px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100"
+                    >
+                      {es.dashboard.edit}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onVoid(s)}
+                      className="rounded-md px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                    >
+                      {es.dashboard.void}
+                    </button>
+                  </div>
                 )}
               </div>
             </li>

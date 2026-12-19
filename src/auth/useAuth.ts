@@ -1,7 +1,7 @@
 import type { Session } from '@supabase/supabase-js'
 import { createContext, useContext } from 'react'
 import type { AuthErrorKey } from '../i18n/es'
-import type { Profile, Role } from '../lib/types'
+import { isManager, type Profile, type Role } from '../lib/types'
 
 export type AuthState =
   | { status: 'loading' }
@@ -14,6 +14,9 @@ export interface AuthContextValue {
   notice: AuthErrorKey | null
   signIn: (username: string, password: string) => Promise<AuthErrorKey | null>
   signOut: () => Promise<void>
+  /** True right after a login typed on this device, until the welcome message is closed. */
+  greeting: boolean
+  dismissGreeting: () => void
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)
@@ -26,5 +29,5 @@ export function useAuth(): AuthContextValue {
 
 /** Where each role lands after logging in. */
 export function homePath(role: Role): string {
-  return role === 'owner' ? '/ventas' : '/venta'
+  return isManager(role) ? '/ventas' : '/venta'
 }

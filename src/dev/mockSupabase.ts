@@ -2,7 +2,7 @@
 // accounts or data. Enabled with `?mock` on the dev server (see MOCK_API in
 // lib/supabase.ts); never bundled into production. Data resets on reload.
 //
-// Logins: "dueno" (owner), "maria" (employee), "inactivo" (deactivated).
+// Logins: "susan" (developer), "dueno" (owner), "maria" (employee), "inactivo" (deactivated).
 // Any password works except "mal", which simulates a wrong password.
 //
 // It mimics only what the app uses: a few PostgREST filters and embeds, the RLS
@@ -17,13 +17,15 @@ type Row = Record<string, unknown>
 const OWNER = '00000000-0000-0000-0000-00000000000a'
 const EMP = '00000000-0000-0000-0000-00000000000b'
 const INACTIVE = '00000000-0000-0000-0000-00000000000c'
+const DEV = '00000000-0000-0000-0000-00000000000d'
 
 const now = () => new Date().toISOString()
 const all = ['gold', 'silver', 'other']
 
 const db: Record<string, Row[]> = {
   profiles: [
-    { id: OWNER, username: 'dueno', full_name: 'Dueño de prueba', role: 'owner', active: true },
+    { id: DEV, username: 'susan', full_name: 'Susan (prueba)', role: 'developer', active: true },
+    { id: OWNER, username: 'dueno', full_name: 'Frank (prueba)', role: 'owner', active: true },
     { id: EMP, username: 'maria', full_name: 'María (prueba)', role: 'employee', active: true },
     { id: INACTIVE, username: 'inactivo', full_name: 'Inactivo', role: 'employee', active: false },
   ],
@@ -55,6 +57,8 @@ const db: Record<string, Row[]> = {
   sales: [],
   stock: [],
   inventory_movements: [],
+  sale_edit_requests: [],
+  password_requests: [],
 }
 
 // --- Stock + movements helpers (mirror the apply_inventory_movement trigger) ---
@@ -141,7 +145,16 @@ function currentUser(headers: Headers): string | null {
 }
 
 const profileOf = (uid: string | null) => db.profiles.find((p) => p.id === uid)
-const isOwner = (uid: string | null) => profileOf(uid)?.role === 'owner' && profileOf(uid)?.active === true
+// "Owner" in the database rules means owner or developer (public.is_owner()).
+const isOwner = (uid: string | null) =>
+  ['owner', 'developer'].includes(profileOf(uid)?.role as string) && profileOf(uid)?.active === true
+/** public.can_manage_user */
+function canManage(uid: string | null, target: unknown): boolean {
+  const me = profileOf(uid)
+  const t = profileOf(target as string)
+  if (!me?.active || !t) return false
+  return me.role === 'developer' ? t.role !== 'developer' : me.role === 'owner' && t.role === 'employee'
+}
 
 /** Applies PostgREST-style `col=eq.x`, `gte.`, `lt.` filters and `order`. */
 function query(rows: Row[], params: URLSearchParams): Row[] {
@@ -155,6 +168,7 @@ function query(rows: Row[], params: URLSearchParams): Row[] {
       if (op === 'eq') return String(cell) === v
       if (op === 'gte') return String(cell) >= v
       if (op === 'lt') return String(cell) < v
+      if (op === 'in') return v.replace(/^\(|\)$/g, '').split(',').includes(String(cell))
       return true
     })
   }
@@ -223,6 +237,72 @@ function recordSale(uid: string | null, p: Row): Response {
   return json(sale)
 }
 
+/** Mirrors request_sale_edit's checks and price snapshot; returns the request or an error message. */
+function buildEdit(uid: string | null, p: Row): Row | string {
+  const sale = db.sales.find((x) => x.id === p.p_sale_id)
+  if (!sale || (!isOwner(uid) && sale.seller_id !== uid)) return 'sale_not_found'
+  if (sale.voided) return 'sale_voided'
+  const cat = db.categories.find((c) => c.id === p.p_category_id && c.active)
+  if (!cat) return 'invalid_category'
+  const material = p.p_material as string
+  if (!(cat.materials as string[]).includes(material)) return 'invalid_material'
+  let price: Row | undefined
+  let suggested: number | null = null
+  let rate: number | null = null
+  if (material !== 'other') {
+    const grams = Number(p.p_grams)
+    if (!(grams > 0)) return 'invalid_grams'
+    price = db.metal_prices.find((m) => m.id === p.p_metal_price_id && m.metal === material && m.active)
+    if (!price) return 'invalid_metal_price'
+    if (p.p_currency === 'USD') rate = db.app_settings[0].exchange_rate as number | null
+    if (price.price_per_gram != null) {
+      suggested = Math.round(grams * (price.price_per_gram as number) * 100) / 100
+      if (p.p_currency === 'USD') suggested = rate ? Math.round((suggested / rate) * 100) / 100 : null
+    }
+  }
+  return {
+    id: db.sale_edit_requests.length + 1,
+    created_at: now(),
+    sale_id: sale.id,
+    requested_by: uid,
+    reason: (p.p_reason as string)?.trim() || null,
+    status: 'pending',
+    category_id: cat.id,
+    material,
+    product_name: (p.p_product_name as string)?.trim() || null,
+    quantity: p.p_quantity ?? 1,
+    amount: p.p_amount,
+    currency: p.p_currency,
+    payment_method: p.p_payment_method,
+    metal_price_id: price?.id ?? null,
+    purity: price?.purity ?? null,
+    grams: material === 'other' ? null : p.p_grams,
+    price_per_gram: price?.price_per_gram ?? null,
+    exchange_rate: rate,
+    suggested_amount: suggested,
+    review_note: null,
+  }
+}
+
+/** Mirrors apply_sale_edit: moves only the stock difference, then updates the sale. */
+function applyEdit(uid: string | null, r: Row) {
+  const sale = db.sales.find((x) => x.id === r.sale_id)!
+  const net = new Map<string, number>()
+  for (const m of db.inventory_movements.filter((m) => m.sale_id === sale.id)) {
+    const k = `${m.category_id}|${m.material}`
+    net.set(k, (net.get(k) ?? 0) + (m.delta as number))
+  }
+  const want = new Map<string, number>()
+  if (db.categories.find((c) => c.id === r.category_id)?.tracks_stock) want.set(`${r.category_id}|${r.material}`, -(r.quantity as number))
+  for (const k of new Set([...net.keys(), ...want.keys()])) {
+    const delta = (want.get(k) ?? 0) - (net.get(k) ?? 0)
+    const [c, m] = k.split('|')
+    if (delta) addMovement({ category_id: Number(c), material: m, delta, reason: 'edit', user_id: uid, sale_id: sale.id, note: r.reason })
+  }
+  for (const k of ['category_id', 'material', 'product_name', 'quantity', 'amount', 'currency', 'payment_method', 'metal_price_id', 'purity', 'grams', 'price_per_gram', 'exchange_rate', 'suggested_amount']) sale[k] = r[k]
+  Object.assign(sale, { edited_at: now(), edited_by: uid })
+}
+
 async function handle(url: URL, init: RequestInit): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers = new Headers(init.headers)
@@ -252,6 +332,30 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
 
   // --- RPC ---
   if (path === '/rest/v1/rpc/record_sale') return recordSale(uid, body)
+  if (path === '/rest/v1/rpc/request_password_help') {
+    // Anyone, no session. Unknown/inactive users and the developer are ignored silently.
+    const p = db.profiles.find((x) => x.username === String(body.p_username ?? '').trim().toLowerCase() && x.active && x.role !== 'developer')
+    if (p && !db.password_requests.some((q) => q.user_id === p.id && q.status === 'pending')) {
+      db.password_requests.push({ id: db.password_requests.length + 1, created_at: now(), user_id: p.id, status: 'pending' })
+    }
+    return json(null, 204)
+  }
+  if (path === '/rest/v1/rpc/request_sale_edit') {
+    const err = (m: string) => json({ code: 'P0001', message: m }, 400)
+    if (!profileOf(uid)?.active) return err('not_authorized')
+    const r = buildEdit(uid, body)
+    if (typeof r === 'string') return err(r)
+    for (const old of db.sale_edit_requests) {
+      if (old.sale_id === r.sale_id && old.status === 'pending' && (isOwner(uid) || old.requested_by === uid)) old.status = 'cancelled'
+    }
+    if (db.sale_edit_requests.some((x) => x.sale_id === r.sale_id && x.status === 'pending')) return err('edit_already_pending')
+    db.sale_edit_requests.push(r)
+    if (isOwner(uid)) {
+      applyEdit(uid, r)
+      Object.assign(r, { status: 'approved', reviewed_by: uid, reviewed_at: now() })
+    }
+    return json(r)
+  }
   if (path.startsWith('/rest/v1/rpc/')) {
     const err = (m: string) => json({ code: 'P0001', message: m }, 400)
     if (!isOwner(uid)) return err('not_authorized')
@@ -276,9 +380,32 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
       if (!sale) return err('sale_not_found')
       if (sale.voided) return err('already_voided')
       Object.assign(sale, { voided: true, void_reason: body.p_reason || null, voided_by: uid, voided_at: now() })
+      db.sale_edit_requests.filter((r) => r.sale_id === sale.id && r.status === 'pending').forEach((r) => (r.status = 'cancelled'))
       const cat = db.categories.find((c) => c.id === sale.category_id)
       if (cat?.tracks_stock) addMovement({ category_id: sale.category_id, material: sale.material, delta: sale.quantity as number, reason: 'void', user_id: uid, sale_id: sale.id })
       return json(sale)
+    }
+    if (fn === 'review_sale_edit') {
+      const r = db.sale_edit_requests.find((x) => x.id === body.p_request_id)
+      if (!r || r.status !== 'pending') return err('request_not_pending')
+      if (body.p_approve) {
+        if (db.sales.find((x) => x.id === r.sale_id)?.voided) return err('sale_voided')
+        applyEdit(uid, r)
+      }
+      Object.assign(r, { status: body.p_approve ? 'approved' : 'rejected', reviewed_by: uid, reviewed_at: now(), review_note: (body.p_note as string)?.trim() || null })
+      return json(r)
+    }
+    if (fn === 'dismiss_password_request') {
+      const q = db.password_requests.find((x) => x.id === body.p_request_id && x.status === 'pending')
+      if (!q || !canManage(uid, q.user_id)) return err('not_authorized')
+      q.status = 'dismissed'
+      return json(null, 204)
+    }
+    if (fn === 'pending_notices') {
+      return json([{
+        sale_edits: db.sale_edit_requests.filter((r) => r.status === 'pending').length,
+        password_requests: db.password_requests.filter((q) => q.status === 'pending' && canManage(uid, q.user_id)).length,
+      }])
     }
     if (fn === 'adjust_stock') {
       const cat = db.categories.find((c) => c.id === body.p_category_id)
@@ -296,23 +423,35 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
     if (!uid) return json({ error: 'not_authenticated' }, 401)
     if (!isOwner(uid)) return json({ error: 'not_authorized' }, 403)
     const target = db.profiles.find((x) => x.id === body.user_id)
+    const allowed = (allowSelf: boolean) => (target?.id === uid ? allowSelf : canManage(uid, target?.id))
     if (body.action === 'create') {
       const username = String(body.username ?? '').trim().toLowerCase()
       if (!/^[a-z0-9._-]{2,32}$/.test(username)) return json({ error: 'invalid_username' }, 400)
       if (String(body.password ?? '').length < 6) return json({ error: 'weak_password' }, 400)
       if (db.profiles.some((x) => x.username === username)) return json({ error: 'username_taken' }, 409)
       const id = crypto.randomUUID()
-      db.profiles.push({ id, username, full_name: body.full_name || username, role: body.role === 'owner' ? 'owner' : 'employee', active: true, created_at: now() })
+      // The developer creates owners; owners create employees.
+      db.profiles.push({ id, username, full_name: body.full_name || '', role: profileOf(uid)?.role === 'developer' ? 'owner' : 'employee', active: true, created_at: now() })
       return json({ ok: true, user_id: id })
     }
     if (!target) return json({ error: 'invalid_user' }, 400)
     if (body.action === 'reset_password') {
       if (String(body.password ?? '').length < 6) return json({ error: 'weak_password' }, 400)
+      if (!allowed(true)) return json({ error: 'not_authorized' }, 403)
+      db.password_requests.filter((q) => q.user_id === target.id && q.status === 'pending').forEach((q) => (q.status = 'done'))
       return json({ ok: true })
     }
     if (body.action === 'set_active') {
       if (target.id === uid) return json({ error: 'cannot_deactivate_self' }, 400)
+      if (!allowed(false)) return json({ error: 'not_authorized' }, 403)
       target.active = body.active === true
+      return json({ ok: true })
+    }
+    if (body.action === 'set_name') {
+      const name = String(body.full_name ?? '').trim()
+      if (!name || name.length > 60) return json({ error: 'invalid_name' }, 400)
+      if (!allowed(true)) return json({ error: 'not_authorized' }, 403)
+      target.full_name = name
       return json({ ok: true })
     }
     return json({ error: 'invalid_action' }, 400)
@@ -328,6 +467,8 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
   if (table === 'profiles' && !isOwner(uid)) rows = rows.filter((r) => r.id === uid)
   if (table === 'sales' && !isOwner(uid)) rows = rows.filter((r) => r.seller_id === uid)
   if ((table === 'stock' || table === 'inventory_movements') && !isOwner(uid)) rows = []
+  if (table === 'sale_edit_requests' && !isOwner(uid)) rows = rows.filter((r) => r.requested_by === uid)
+  if (table === 'password_requests') rows = rows.filter((r) => canManage(uid, r.user_id))
 
   if (method === 'GET') {
     let out = query(rows, url.searchParams)
@@ -342,6 +483,19 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
         seller: embedProfile(s.seller_id),
         profiles: embedProfile(s.user_id),
       }))
+    }
+    const catName = (id: unknown) => ({ name: db.categories.find((c) => c.id === id)?.name })
+    if (table === 'sale_edit_requests') {
+      out = out.map((r) => {
+        const sale = db.sales.find((x) => x.id === r.sale_id)!
+        return { ...r, category: catName(r.category_id), requester: embedProfile(r.requested_by), sale: { ...sale, categories: catName(sale.category_id) } }
+      })
+    }
+    if (table === 'password_requests') {
+      out = out.map((r) => {
+        const p = profileOf(r.user_id as string)
+        return { ...r, profile: p ? { username: p.username, full_name: p.full_name, role: p.role } : null }
+      })
     }
     if (single) return out.length === 1 ? json(out[0]) : json({ code: 'PGRST116', message: 'not one row' }, 406)
     return json(out)

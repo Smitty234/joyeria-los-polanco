@@ -1,8 +1,21 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { es } from '../i18n/es'
 
-/** Accessible dialog built on <dialog>: Esc and the ✕ close it. A field marked data-autofocus gets focus on open. */
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/**
+ * Accessible dialog built on <dialog>: Esc and the ✕ close it. A field marked data-autofocus gets focus on open.
+ * `wide` fits a long form (it scrolls inside the dialog).
+ */
+export function Modal({
+  title,
+  onClose,
+  wide,
+  children,
+}: {
+  title: string
+  onClose: () => void
+  wide?: boolean
+  children: ReactNode
+}) {
   const ref = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -21,9 +34,9 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         e.preventDefault()
         onClose()
       }}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/50"
+      className={`m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl ${wide ? 'max-w-xl' : 'max-w-md'} bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/50`}
     >
-      <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3">
+      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-stone-200 bg-white px-5 py-3">
         <h2 className="text-lg font-semibold">{title}</h2>
         <button
           type="button"

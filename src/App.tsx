@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router'
+import { HashRouter, Navigate, Outlet, Route, Routes, useOutletContext } from 'react-router'
 import { AuthProvider } from './auth/AuthProvider'
 import { RequireRole } from './auth/RequireRole'
 import { homePath, useAuth } from './auth/useAuth'
@@ -7,10 +7,17 @@ import { AppLayout } from './components/AppLayout'
 import { FullScreenLoading } from './components/FullScreenLoading'
 import Login from './pages/Login'
 import NewSale from './pages/NewSale'
-// Owner screens load on first use, so employees' phones download less.
+import { MANAGER_ROLES } from './lib/types'
+// Owner/developer screens load on first use, so employees' phones download less.
 const Admin = lazy(() => import('./pages/owner/Admin'))
 const Inventory = lazy(() => import('./pages/owner/Inventory'))
+const Notices = lazy(() => import('./pages/owner/Notices'))
 const SalesDashboard = lazy(() => import('./pages/owner/SalesDashboard'))
+
+/** Nested outlet that passes on the layout's context (see LayoutContext in AppLayout). */
+function PassThroughOutlet() {
+  return <Outlet context={useOutletContext()} />
+}
 
 /** "/" sends each role to its own home screen. */
 function HomeRedirect() {
@@ -34,20 +41,21 @@ export default function App() {
               </RequireRole>
             }
           >
-            {/* Employees and the owner. */}
+            {/* Everyone. */}
             <Route path="/venta" element={<NewSale />} />
 
             <Route
               element={
-                <RequireRole roles={['owner']}>
+                <RequireRole roles={MANAGER_ROLES}>
                   <Suspense fallback={<FullScreenLoading />}>
-                    <Outlet />
+                    <PassThroughOutlet />
                   </Suspense>
                 </RequireRole>
               }
             >
               <Route path="/ventas" element={<SalesDashboard />} />
               <Route path="/inventario" element={<Inventory />} />
+              <Route path="/avisos" element={<Notices />} />
               <Route path="/admin/:section?" element={<Admin />} />
             </Route>
           </Route>

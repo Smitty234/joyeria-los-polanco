@@ -19,12 +19,13 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
   - An "other" sale is a typed price.
 - **Stock is per category × material.** A sale subtracts its quantity. The owner adds stock when buying ("Agregar stock"). Only the owner can void a sale, which restores the stock. "Servicio y reparación" has `tracks_stock = false`.
 - **The owner sees "Caja de hoy"**, today's cash and card totals per currency, so the drawer can be counted.
+- **A third role, `developer` (Susan, only one), added 2026-12-19:** everything the owner can do, and she alone creates owners; owners create employees. `is_owner()` in the database means owner or developer; in the app use `isManager(role)` / `MANAGER_ROLES` from `lib/types.ts`.
 - **Each staff member has their own login:** a username mapped to `<username>@lospolanco.app`, with email confirmation off and public sign-up off.
 - **Roles:**
   - `owner` has access to everything: the sales dashboard ("Caja de hoy", then Día/Semana/Mes/Año by category × material × payment × currency), the inventory dashboard, and admin for metal prices and the exchange rate, categories and users.
   - `employee` can only use "Nueva venta" and see their own sales for today.
 
-## Status (last updated 2026-12-18)
+## Status (last updated 2026-12-19)
 - Done:
   - `supabase/migrations/0001_init.sql`, the full schema, RLS, RPCs (`record_sale`, `void_sale`, `adjust_stock`, `sales_summary`) and seed categories. It has been run on the Supabase project `wvpjvqffasflhaoegpye`.
   - `supabase/migrations/0002_grants.sql` grants table access to `authenticated`. This newer Supabase project doesn't grant it by default: anon got `42501 permission denied`. The user has run it.
@@ -47,7 +48,12 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
     - `supabase/migrations/0004_users_function_and_ping.sql`: grants for `service_role` (this project grants none by default) and `public.ping()` for the keep-alive. Tested in PGlite.
     - Workflows: `.github/workflows/supabase.yml` (db push + function deploy with `--remote --yes`; repo secrets `SUPABASE_ACCESS_TOKEN` (scoped to this project; permissions in docs/SETUP.md section 5, incl. Connection pooling read, because runners have no IPv6) and `SUPABASE_DB_PASSWORD` are set. First successful run 2026-12-18: 0001–0003 marked applied, 0004 applied, `create-user` deployed; ping and the keep-alive run verified) and `keepalive.yml` (daily ping at 08:00 Managua).
     - `components/Modal.tsx`: a `<dialog>` wrapper. Show errors inside dialogs, not in a toast (the toast sits behind the modal's top layer). Use `data-autofocus`, not `autoFocus`.
-  - **Dev mock:** `src/dev/mockSupabase.ts` is an in-memory Supabase. Open the dev server with `?mock` (e.g. `http://localhost:5173/?mock#/login`) and log in as `dueno` (owner), `maria` (employee) or `inactivo`. Any password works except `mal`. It uses a separate storage key and URL, never touches the real project, and is excluded from production builds. Use it to verify UI work, because Claude has no real credentials. It seeds ~45 days of made-up sales and stock, and mocks every RPC plus `/functions/v1/create-user`. Extend it when new screens need new tables or RPCs.
+  - Stakeholder updates (written 2026-12-19, tested against the dev mock and PGlite; not yet deployed when written):
+    - `supabase/migrations/0005_developer_edits_password_help.sql`: developer role, `sale_edit_requests` + `request_sale_edit` / `review_sale_edit`, `password_requests` + `request_password_help` (anon) / `dismiss_password_request`, `pending_notices()`, `void_sale` now reverses the net stock of a sale. Direct profile updates are revoked: accounts change only through the Edge Function.
+    - Edge Function: role of a new account follows the caller (developer → owner, owner → employee); reset/deactivate/rename only on accounts the caller may manage (anyone may reset their own password or rename themself); a password reset marks that person's pending `password_requests` done; new action `set_name`.
+    - UI: welcome banner + "Hola, {nombre}" in the header (`firstName()`); `components/SaleForm.tsx` (shared by Nueva venta and `EditSaleDialog`); "Corregir" on staff's own sales (pending/rejected/corrected tags) and in the owner's Ventas list (applies at once); `pages/owner/Notices.tsx` (/avisos) with a badge polled every minute (`LayoutContext.refreshNotices` via the outlet context; App.tsx passes it through the nested outlet); "¿Olvidó su contraseña?" on the login page; "Instalar app" button (`lib/install.ts`, `beforeinstallprompt`) and an iPhone hint.
+    - Susan must be promoted once by SQL (docs/SETUP.md section 6).
+  - **Dev mock:** `src/dev/mockSupabase.ts` is an in-memory Supabase. Open the dev server with `?mock` (e.g. `http://localhost:5173/?mock#/login`) and log in as `susan` (developer), `dueno` (owner), `maria` (employee) or `inactivo`. Any password works except `mal`. It uses a separate storage key and URL, never touches the real project, and is excluded from production builds. Use it to verify UI work, because Claude has no real credentials. It seeds ~45 days of made-up sales and stock, and mocks every RPC plus `/functions/v1/create-user`. Extend it when new screens need new tables or RPCs.
   - Logo: the user's uploads are resized into `src/assets/logo-mark.png` (transparent JP mark), `src/assets/logo-full-dark.png` (full logo on black, used on the login screen), and `public/favicon.png`, `apple-touch-icon.png` and `pwa-*.png`. Brand gold is in `@theme` in `src/index.css` (`gold-200`…`gold-700`).
   - `docs/SETUP.md`.
   - Build step 2, the scaffold: Vite 8, React 19, TypeScript 7, Tailwind 4 (`@tailwindcss/vite`), `react-router` 8 (HashRouter), `vite-plugin-pwa` 2, `@supabase/supabase-js`, Recharts and oxlint. Vite `base` is `./`. The Supabase keys are in `.env.local`, which is gitignored.
@@ -56,7 +62,7 @@ The full approved plan is in [docs/PLAN.md](docs/PLAN.md). Account setup steps a
 - The repo's git identity is set locally to the GitHub noreply address, not the global config.
 - Dev server: `.claude/launch.json` has the config `dev` on port 5173.
 - **Next steps:**
-  1. The user creates a real employee in Administración → Usuarios (first real test of the Edge Function with an owner session) and logs in with it.
+  1. After 0005 deploys: the owner creates Susan's account, the user runs the one-line SQL in docs/SETUP.md section 6, and tests corrections, Avisos and "¿Olvidó su contraseña?" with a real employee.
   2. The user sets real prices, records real sales, and checks Ventas and Inventario against them (the first test of steps 6–8 on the real database).
   3. Step 10 polish: a Spanish staff guide (`docs/GUIA_USUARIO.md`); an offline sale queue only if the shop's internet is unreliable.
 - GitHub repo: https://github.com/Smitty234/joyeria-los-polanco (public, `main` pushed).

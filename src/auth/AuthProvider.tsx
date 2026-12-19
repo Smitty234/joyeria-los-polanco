@@ -12,6 +12,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
   const [loaded, setLoaded] = useState<Profile | null>(null)
   const [notice, setNotice] = useState<AuthErrorKey | null>(null)
+  const [greeting, setGreeting] = useState(false)
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => setSession(data.session))
@@ -58,7 +59,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     setNotice(null)
     const { error } = await supabase.auth.signInWithPassword({ email: usernameToEmail(name), password })
-    if (!error) return null
+    if (!error) {
+      setGreeting(true)
+      return null
+    }
     if (error.code === 'invalid_credentials' || error.status === 400) return 'invalidCredentials'
     if (error.name === 'AuthRetryableFetchError' || !navigator.onLine) return 'network'
     return 'unknown'
@@ -66,8 +70,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setNotice(null)
+    setGreeting(false)
     await supabase.auth.signOut()
   }, [])
+
+  const dismissGreeting = useCallback(() => setGreeting(false), [])
 
   const state: AuthState = useMemo(() => {
     if (session === undefined) return { status: 'loading' }
@@ -76,6 +83,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { status: 'loading' }
   }, [session, loaded])
 
-  const value = useMemo(() => ({ state, notice, signIn, signOut }), [state, notice, signIn, signOut])
+  const value = useMemo(
+    () => ({ state, notice, signIn, signOut, greeting, dismissGreeting }),
+    [state, notice, signIn, signOut, greeting, dismissGreeting],
+  )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

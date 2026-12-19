@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useAuth } from '../../auth/useAuth'
 import { Modal } from '../../components/Modal'
+import { ResetPasswordDialog } from '../../components/ResetPasswordDialog'
 import { Toast } from '../../components/Toast'
 import { useToast } from '../../components/useToast'
 import { es, t } from '../../i18n/es'
@@ -8,19 +9,28 @@ import { fetchProfiles, manageUser, UserAdminError, type UserRow } from '../../l
 import { usernameToEmail } from '../../lib/supabase'
 import type { Role } from '../../lib/types'
 
-const ROLES: Role[] = ['employee', 'owner']
+/** Same rule as public.can_manage_user and the Edge Function. */
+function canManage(me: Role | null, target: Role): boolean {
+  return me === 'developer' ? target !== 'developer' : me === 'owner' && target === 'employee'
+}
 const fieldClass =
   'w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-lg outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-400/40'
 
 const errorText = (err: unknown) => es.userError[err instanceof UserAdminError ? err.key : 'unknown']
 
-/** Owner: create employees, reset passwords, activate/deactivate (via the create-user Edge Function). */
+/**
+ * Accounts (via the create-user Edge Function). The developer creates and manages owners
+ * (and can help employees); owners create and manage employees. Everyone can reset their
+ * own password and change their own name.
+ */
 export default function UsersSection() {
   const { state } = useAuth()
   const myId = state.status === 'signedIn' ? state.profile.id : null
+  const myRole = state.status === 'signedIn' ? state.profile.role : null
   const [users, setUsers] = useState<UserRow[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [resetFor, setResetFor] = useState<UserRow | null>(null)
+  const [renaming, setRenaming] = useState<UserRow | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const { toast, show, hide } = useToast()
 
@@ -65,7 +75,10 @@ export default function UsersSection() {
         <p className="text-stone-500">{es.common.loading}</p>
       ) : (
         <ul className="divide-y divide-stone-100 rounded-xl border border-stone-200 bg-white shadow-sm">
-          {users.map((u) => (
+          {users.map((u) => {
+            const self = u.id === myId
+            const manageable = canManage(myRole, u.role)
+            return (
             <li key={u.id} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${u.active ? '' : 'bg-stone-50'}`}>
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">
@@ -83,7 +96,15 @@ export default function UsersSection() {
               >
                 {u.active ? es.users.active : es.users.inactive}
               </span>
-              <div className="flex w-full gap-2 sm:w-auto">
+              {(self || manageable) && (
+              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setRenaming(u)}
+                  className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:border-gold-500"
+                >
+                  {es.users.editName}
+                </button>
                 <button
                   type="button"
                   onClick={() => setResetFor(u)}
@@ -91,7 +112,7 @@ export default function UsersSection() {
                 >
                   {es.users.resetPassword}
                 </button>
-                {u.id !== myId && (
+                {!self && (
                   <button
                     type="button"
                     disabled={busyId === u.id}
@@ -106,18 +127,33 @@ export default function UsersSection() {
                   </button>
                 )}
               </div>
+              )}
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
 
       <CreateUserForm
+        creatorRole={myRole}
         onCreated={async () => {
           show(es.users.created)
           await reload()
         }}
         onError={(err) => show(errorText(err), 'error')}
       />
+
+      {renaming && (
+        <NameDialog
+          user={renaming}
+          onClose={() => setRenaming(null)}
+          onDone={async () => {
+            setRenaming(null)
+            show(es.users.nameSaved)
+            await reload()
+          }}
+        />
+      )}
 
       {resetFor && (
         <ResetPasswordDialog
@@ -135,11 +171,18 @@ export default function UsersSection() {
   )
 }
 
-function CreateUserForm({ onCreated, onError }: { onCreated: () => Promise<void>; onError: (err: unknown) => void }) {
+function CreateUserForm({
+  creatorRole,
+  onCreated,
+  onError,
+}: {
+  creatorRole: Role | null
+  onCreated: () => Promise<void>
+  onError: (err: unknown) => void
+}) {
   const [fullName, setFullName] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [role, setRole] = useState<Role>('employee')
   const [busy, setBusy] = useState(false)
   const cleanUsername = username.trim().toLowerCase()
 
@@ -149,11 +192,10 @@ function CreateUserForm({ onCreated, onError }: { onCreated: () => Promise<void>
     if (password.length < 6) return onError(new UserAdminError('weak_password'))
     setBusy(true)
     try {
-      await manageUser({ action: 'create', username: cleanUsername, full_name: fullName.trim(), password, role })
+      await manageUser({ action: 'create', username: cleanUsername, full_name: fullName.trim(), password })
       setFullName('')
       setUsername('')
       setPassword('')
-      setRole('employee')
       await onCreated()
     } catch (err) {
       onError(err)
@@ -196,23 +238,11 @@ function CreateUserForm({ onCreated, onError }: { onCreated: () => Promise<void>
           />
           <span className="block text-xs text-stone-500">{es.users.passwordHint}</span>
         </label>
-        <div className="space-y-1">
-          <span className="block text-sm font-medium text-stone-600">{es.users.role}</span>
-          <div className="flex overflow-hidden rounded-lg border border-stone-300">
-            {ROLES.map((r) => (
-              <button
-                key={r}
-                type="button"
-                aria-pressed={role === r}
-                onClick={() => setRole(r)}
-                className={`flex-1 px-3 py-2.5 font-medium ${role === r ? 'bg-stone-900 text-gold-300' : 'bg-white text-stone-700'}`}
-              >
-                {es.roles[r]}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
+      <p className="text-sm text-stone-600">
+        <span className="font-medium">{es.users.role}:</span>{' '}
+        {creatorRole === 'developer' ? `${es.roles.owner}. ${es.users.createsOwner}` : es.users.createsEmployee}
+      </p>
       {cleanUsername && <p className="text-xs text-stone-400">{usernameToEmail(cleanUsername)}</p>}
       <button
         type="submit"
@@ -225,27 +255,19 @@ function CreateUserForm({ onCreated, onError }: { onCreated: () => Promise<void>
   )
 }
 
-function ResetPasswordDialog({
-  user,
-  onClose,
-  onDone,
-}: {
-  user: UserRow
-  onClose: () => void
-  onDone: () => void
-}) {
-  const [password, setPassword] = useState('')
+function NameDialog({ user, onClose, onDone }: { user: UserRow; onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState(user.full_name)
   const [busy, setBusy] = useState(false)
-  // Shown inside the dialog: a toast would sit behind the modal.
   const [error, setError] = useState<string | null>(null)
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
-    if (password.length < 6) return setError(es.userError.weak_password)
+    const clean = name.trim()
+    if (!clean || clean.length > 60) return setError(es.userError.invalid_name)
     setBusy(true)
     setError(null)
     try {
-      await manageUser({ action: 'reset_password', user_id: user.id, password })
+      await manageUser({ action: 'set_name', user_id: user.id, full_name: clean })
       onDone()
     } catch (err) {
       setError(errorText(err))
@@ -254,21 +276,11 @@ function ResetPasswordDialog({
   }
 
   return (
-    <Modal title={`${es.users.resetPassword}: ${user.full_name || user.username}`} onClose={onClose}>
+    <Modal title={`${es.users.editName}: ${user.username}`} onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
         <label className="block space-y-1">
-          <span className="text-sm font-medium text-stone-600">{es.users.newPassword}</span>
-          <input
-            data-autofocus
-            type="text"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="new-password"
-            autoCapitalize="none"
-            spellCheck={false}
-            className={fieldClass}
-          />
-          <span className="block text-xs text-stone-500">{es.users.passwordHint}</span>
+          <span className="text-sm font-medium text-stone-600">{es.users.fullName}</span>
+          <input data-autofocus value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" className={fieldClass} />
         </label>
         {error && (
           <p role="alert" className="text-sm text-red-700">
@@ -280,7 +292,7 @@ function ResetPasswordDialog({
           disabled={busy}
           className="w-full rounded-xl bg-gold-500 px-6 py-3 font-semibold text-black hover:bg-gold-400 disabled:opacity-60"
         >
-          {es.users.savePassword}
+          {es.users.saveName}
         </button>
       </form>
     </Modal>
