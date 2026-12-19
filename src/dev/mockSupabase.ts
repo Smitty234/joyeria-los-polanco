@@ -255,6 +255,28 @@ function recordTicket(uid: string | null, p: Row): Response {
   const soldAt = saleMoment(p.p_sold_on, at)
   if (!soldAt) return err('invalid_date')
   const ticket = crypto.randomUUID()
+  const cash = p.p_cash as { received_usd: number; received_nio: number; change_nio: number; rate: number | null } | null | undefined
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const total = r2(items.reduce((a, i) => a + Number(i.amount), 0))
+  const usdSale = p.p_currency === 'USD'
+  if (cash) {
+    const due = usdSale ? total * (cash.rate ?? 0) : total
+    const got = cash.received_usd * (cash.rate ?? 0) + cash.received_nio
+    const needsRate = (cash.received_usd > 0 || usdSale) && !cash.rate
+    if (p.p_payment_method !== 'cash' || total <= 0 || got <= 0 || needsRate || cash.change_nio < 0 || Math.abs(got - cash.change_nio - due) > 0.05) {
+      return err('invalid_payment')
+    }
+  }
+  const cashColumns = cash
+    ? {
+        received_usd: cash.received_usd,
+        received_nio: cash.received_nio,
+        change_nio: cash.change_nio,
+        paid_currency: p.p_currency,
+        exchange_usd: r2(cash.received_usd - (usdSale ? total : 0)),
+        exchange_nio: r2(cash.received_nio - cash.change_nio - (usdSale ? 0 : total)),
+      }
+    : {}
   const built = items.map((i) =>
     buildSale(uid, {
       ...Object.fromEntries(Object.entries(i).map(([k, v]) => [`p_${k}`, v])),
@@ -265,7 +287,7 @@ function recordTicket(uid: string | null, p: Row): Response {
   const problem = built.find((b) => typeof b === 'string')
   if (problem) return err(problem as string)
   const rows = (built as Row[]).map((b) => {
-    const sale: Row = { ...b, id: db.sales.length + 1, created_at: at, sold_at: soldAt, ticket_id: ticket }
+    const sale: Row = { ...b, id: db.sales.length + 1, created_at: at, sold_at: soldAt, ticket_id: ticket, ...cashColumns }
     db.sales.push(sale)
     if (db.categories.find((c) => c.id === sale.category_id)?.tracks_stock) {
       addMovement({ category_id: sale.category_id, material: sale.material, delta: -(sale.quantity as number), reason: 'sale', user_id: uid, sale_id: sale.id })
@@ -431,6 +453,18 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
         groups.set(k, g)
       }
       return json([...groups.values()].sort((a, b) => (a.sort_order as number) - (b.sort_order as number)).map((r) => { const { sort_order, ...rest } = r; void sort_order; return rest }))
+    }
+    if (fn === 'cash_drawer') {
+      const isCash = (s: Row) => !s.voided && s.payment_method === 'cash' && (s.amount as number) > 0
+      const rows = db.sales.filter((s) => isCash(s) && String(s.sold_at) >= body.p_from && String(s.sold_at) < body.p_to)
+      const first = rows.filter(
+        (s) => s.paid_currency === s.currency && !db.sales.some((o) => o.ticket_id === s.ticket_id && (o.id as number) < (s.id as number) && isCash(o)),
+      )
+      const sum = (list: Row[], key: string) => Math.round(list.reduce((a, s) => a + ((s[key] as number) ?? 0), 0) * 100) / 100
+      return json([
+        { currency: 'NIO', sales: sum(rows.filter((s) => s.currency === 'NIO'), 'amount'), exchange: sum(first, 'exchange_nio') },
+        { currency: 'USD', sales: sum(rows.filter((s) => s.currency === 'USD'), 'amount'), exchange: sum(first, 'exchange_usd') },
+      ])
     }
     if (fn === 'void_sale') {
       const sale = db.sales.find((x) => x.id === body.p_sale_id)

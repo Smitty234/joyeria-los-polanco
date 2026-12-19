@@ -39,7 +39,8 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 
 **RPC functions (security definer, atomic):**
 - `record_sale(category_id, material, amount, currency, payment_method, quantity, product_name, metal_price_id, grams)`: checks that the category offers the material. For gold/silver it requires grams and a matching purity, and computes the suggested amount on the server from the current price. It inserts the sale and, if the category tracks stock, its −qty movement, together. Stock may go negative, which shows as a warning in the UI because the starting counts may be imperfect.
-- `record_ticket(items, currency, payment_method, sold_on)`: what the app uses since 0007. Records 1–50 items as one sale, all or none, each through `record_sale`; `sold_on` null = today, never in the future.
+- 0008: `sales` also stores `received_usd`, `received_nio`, `change_nio`, `received_rate`, `paid_currency` and the resulting `exchange_usd`/`exchange_nio` (repeated on every item of the sale). `cash_drawer(from, to)` (owner only) returns per currency the cash `sales` and the `exchange`; their sum is the cash in the drawer.
+- `record_ticket(items, currency, payment_method, sold_on, cash)`: what the app uses since 0007. Records 1–50 items as one sale, all or none, each through `record_sale`; `sold_on` null = today, never in the future.
 - `void_ticket(ticket_id, reason)`: owner only. Voids every item of a sale that isn't voided yet.
 - `void_sale(id, reason)`: owner only. Marks the sale as voided and reverses its stock movement, if there was one.
 - `adjust_stock(category_id, material, delta, reason, note)`: owner only. Used for restocks ("upon buying") and corrections.
@@ -65,7 +66,7 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
   4. Price field, pre-filled with the suggestion and still editable, with chips **−20 −15 −10 −5 +5 +10 +15 +20 %** of the suggested price.
   5. Optional "Nombre del producto (opcional)", quantity stepper, C$/USD toggle, **Efectivo / Tarjeta**, then "Registrar venta".
   6. "Es un regalo" hides the price (amount 0, stock still goes down). "+ Agregar otro artículo" puts the item in the list "Artículos de esta venta" and clears the form for the next one; all items share date, currency and payment.
-  7. With Efectivo, "Calcular vuelto": type what the customer hands over in US$, C$ or both and it shows the change in C$ (or what is missing), using the app's exchange rate. It is only a help and isn't saved, so "Caja de hoy" still counts the sale in its own currency.
+  7. With Efectivo, "Calcular vuelto": type what the customer hands over in US$, C$ or both and it shows the change in C$ (or what is missing), using the app's exchange rate. It is optional; when typed it is saved with the sale (0008) so "Caja de hoy" counts the cash that really moved.
 
   If the owner hasn't set the price for a purity yet (or the exchange rate for a US$ sale), the screen says so and the price is typed by hand. A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
 - **Ventas** (owner dashboard):

@@ -1,19 +1,31 @@
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { es, t, type Currency } from '../i18n/es'
 import { formatMoney } from '../lib/format'
-import { cashChange, parseDecimal } from '../lib/pricing'
+import { cashChange, readReceived } from '../lib/pricing'
 
 /**
  * "Calcular vuelto": what the customer hands over (US$, C$ or both) and the change to
- * give back in C$. Only a help for the seller: nothing here is saved with the sale.
+ * give back in C$. Optional; SaleForm saves it with the sale so "Caja de hoy" knows which
+ * cash really moved. Left empty, the sale counts as paid in its own currency.
  */
-export function ChangeCalculator({ total, currency, rate }: { total: number; currency: Currency; rate: number | null }) {
-  const [usdText, setUsdText] = useState('')
-  const [nioText, setNioText] = useState('')
-
-  const usd = usdText.trim() ? parseDecimal(usdText) : 0
-  const nio = nioText.trim() ? parseDecimal(nioText) : 0
-  const typed = !!usdText.trim() || !!nioText.trim()
+export function ChangeCalculator({
+  total,
+  currency,
+  rate,
+  usdText,
+  nioText,
+  onUsd,
+  onNio,
+}: {
+  total: number
+  currency: Currency
+  rate: number | null
+  usdText: string
+  nioText: string
+  onUsd: (v: string) => void
+  onNio: (v: string) => void
+}) {
+  const { typed, usd, nio } = readReceived(usdText, nioText)
   const result = usd != null && nio != null ? cashChange(total, currency, { usd, nio }, rate) : null
 
   return (
@@ -30,11 +42,12 @@ export function ChangeCalculator({ total, currency, rate }: { total: number; cur
           )}
         </p>
         {rate != null && <p className="text-xs text-stone-500">{t(es.change.rate, { rate })}</p>}
+        <p className="mt-1 text-xs text-stone-500">{es.change.hint}</p>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <MoneyInput id="got-usd" label={es.change.gotUsd} symbol="US$" value={usdText} onChange={setUsdText} />
-        <MoneyInput id="got-nio" label={es.change.gotNio} symbol="C$" value={nioText} onChange={setNioText} />
+        <MoneyInput id="got-usd" label={es.change.gotUsd} symbol="US$" value={usdText} onChange={onUsd} />
+        <MoneyInput id="got-nio" label={es.change.gotNio} symbol="C$" value={nioText} onChange={onNio} />
       </div>
 
       <div role="status">

@@ -63,6 +63,15 @@ export function cashChange(
   }
 }
 
+/** The "Calcular vuelto" fields: 0 when empty, null when not a number. */
+export function readReceived(usdText: string, nioText: string): { typed: boolean; usd: number | null; nio: number | null } {
+  return {
+    typed: !!usdText.trim() || !!nioText.trim(),
+    usd: usdText.trim() ? parseDecimal(usdText) : 0,
+    nio: nioText.trim() ? parseDecimal(nioText) : 0,
+  }
+}
+
 /**
  * Parses what staff type into a number field. Prices: "9,000.50" (comma = thousands).
  * Grams: "3,5" is also read as 3.5, since a weight never has a thousands separator.

@@ -35,6 +35,21 @@ export function describeMaterial(s: { material: Material; purity: string | null;
     .join(' · ')
 }
 
+/** "Recibido US$ 50.00 · Vuelto C$ 830.00" for a cash sale where it was typed; null otherwise. */
+export function cashNote(items: {
+  payment_method: string
+  received_usd: number | null
+  received_nio: number | null
+  change_nio: number | null
+}[]): string | null {
+  const s = items.find((x) => x.payment_method === 'cash' && x.received_usd != null)
+  if (!s) return null
+  const usd = Number(s.received_usd)
+  const nio = Number(s.received_nio)
+  const got = [usd > 0 && formatMoney(usd, 'USD'), nio > 0 && formatMoney(nio, 'NIO')].filter(Boolean).join(' + ')
+  return t(es.change.note, { got, change: formatMoney(Number(s.change_nio), 'NIO') })
+}
+
 export interface CurrencyTotal {
   currency: Currency
   total: number

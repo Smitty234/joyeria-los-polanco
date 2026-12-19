@@ -5,16 +5,19 @@ import { Toast } from '../../components/Toast'
 import { useToast } from '../../components/useToast'
 import { es, t, type Currency, type Material, type PaymentMethod } from '../../i18n/es'
 import {
+  fetchCashDrawer,
   fetchProfiles,
   fetchSales,
   fetchSalesSummary,
   voidSale,
   voidTicket,
+  type DrawerCash,
   type OwnerSale,
   type SummaryRow,
   type UserRow,
 } from '../../lib/api'
 import { downloadCsv } from '../../lib/csv'
+import { round2 } from '../../lib/pricing'
 import { formatDate, formatDateTime, formatMoney, formatTime, formatTime24 } from '../../lib/format'
 import {
   formatLongDay,
@@ -28,6 +31,7 @@ import {
   type PeriodKind,
 } from '../../lib/periods'
 import {
+  cashNote,
   describeMaterial,
   formatPrice,
   groupTickets,
@@ -125,7 +129,10 @@ export default function SalesDashboard() {
   const today = periodRange('day', now)
   const rangeKey = `${from.toISOString()}|${to.toISOString()}|${version}`
 
-  const cash = useLoad(`${today.from.toISOString()}|${version}`, () => fetchSalesSummary(today.from, today.to))
+  const cash = useLoad(`${today.from.toISOString()}|${version}`, async () => {
+    const [rows, drawer] = await Promise.all([fetchSalesSummary(today.from, today.to), fetchCashDrawer(today.from, today.to)])
+    return { rows, drawer }
+  })
   const summary = useLoad(rangeKey, () => fetchSalesSummary(from, to))
   const sales = useLoad(`${rangeKey}|${sellerId}`, () => fetchSales(from, to, sellerId || undefined))
   const users = useLoad('users', fetchProfiles)
@@ -134,7 +141,7 @@ export default function SalesDashboard() {
     <div className="mx-auto max-w-5xl space-y-6 pb-16">
       <h1 className="text-2xl font-semibold">{es.nav.sales}</h1>
 
-      <CashToday rows={cash.value} failed={cash.failed} />
+      <CashToday data={cash.value} failed={cash.failed} />
 
       <PeriodPicker kind={kind} anchor={anchor} now={now} onKind={setKind} onAnchor={setAnchor} />
 
@@ -193,9 +200,17 @@ export default function SalesDashboard() {
 
 // --- Caja de hoy -------------------------------------------------------------------------
 
-function CashToday({ rows, failed }: { rows: SummaryRow[] | undefined; failed: boolean }) {
-  const totals = rows ? totalsByCurrency(rows) : null
-  const shown = CURRENCIES.filter((c) => c === 'NIO' || (totals?.[c].count ?? 0) > 0)
+function CashToday({
+  data,
+  failed,
+}: {
+  data: { rows: SummaryRow[]; drawer: Record<Currency, DrawerCash> } | undefined
+  failed: boolean
+}) {
+  const totals = data ? totalsByCurrency(data.rows) : null
+  const drawer = data?.drawer
+  // Dollars received for C$ sales show the US$ box even without sales in US$.
+  const shown = CURRENCIES.filter((c) => c === 'NIO' || (totals?.[c].count ?? 0) > 0 || (drawer?.[c].exchange ?? 0) !== 0)
 
   return (
     <section className="rounded-2xl bg-stone-900 p-5 text-white shadow-lg">
@@ -205,16 +220,25 @@ function CashToday({ rows, failed }: { rows: SummaryRow[] | undefined; failed: b
       </div>
       {failed ? (
         <p className="mt-3 text-red-300">{es.common.loadError}</p>
-      ) : !totals ? (
+      ) : !totals || !drawer ? (
         <p className="mt-3 text-stone-400">{es.common.loading}</p>
       ) : (
         <div className={`mt-4 grid gap-4 ${shown.length > 1 ? 'sm:grid-cols-2' : ''}`}>
           {shown.map((c) => {
             const x = totals[c]
+            const { sales, exchange } = drawer[c]
+            const inDrawer = round2(sales + exchange)
             return (
               <div key={c} className="rounded-xl bg-white/5 p-4">
                 <div className="text-sm text-stone-400">{es.dashboard.inDrawer}</div>
-                <div className="text-4xl font-semibold text-gold-200">{formatMoney(x.byPayment.cash, c)}</div>
+                <div className="text-4xl font-semibold text-gold-200">{formatMoney(inDrawer, c)}</div>
+                {exchange !== 0 && (
+                  <p className="mt-1 text-sm text-stone-300 tabular-nums">
+                    {es.dashboard.cashSales} {formatMoney(sales, c)} {exchange > 0 ? '+' : '−'} {es.dashboard.exchange}{' '}
+                    {formatMoney(Math.abs(exchange), c)}
+                  </p>
+                )}
+                {inDrawer < 0 && <p className="mt-1 text-sm text-amber-200">{es.dashboard.drawerNegative}</p>}
                 <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
                   <div>
                     <dt className="text-stone-400">{es.payment.card}</dt>
@@ -595,6 +619,7 @@ function SalesList({
                     {ticket.map((s) => (
                       <SaleLine key={s.id} sale={s} onVoid={onVoid} onEdit={onEdit} />
                     ))}
+                    {cashNote(ticket) && <p className="px-4 pb-3 text-xs text-stone-500 tabular-nums">💵 {cashNote(ticket)}</p>}
                   </li>
                 ))}
               </ul>

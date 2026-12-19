@@ -148,7 +148,7 @@ export const es = {
     edited: 'Corregida',
   },
 
-  // Change calculator on cash sales (not saved).
+  // Change calculator on cash sales.
   change: {
     title: 'Calcular vuelto',
     toCharge: 'Total a cobrar',
@@ -161,6 +161,8 @@ export const es = {
     orUsd: 'o {amount}',
     received: '{usd} = {nio}',
     invalid: 'Revise los números.',
+    hint: 'Llénelo si paga en dólares: así la Caja de hoy cuadra.',
+    note: 'Recibido {got} · Vuelto {change}',
     missingRate: 'Falta el tipo de cambio. El dueño lo pone en Administración → Precios.',
   },
 
@@ -172,6 +174,7 @@ export const es = {
     price: 'Escriba el precio. Si no se cobra, marque «Es un regalo».',
     payment: 'Elija efectivo o tarjeta.',
     date: 'Elija una fecha válida que no sea futura.',
+    received: 'Lo recibido no cubre el total. Corríjalo, o bórrelo si no necesita calcular el vuelto.',
   },
 
   // Messages for exceptions raised by the record_sale RPC.
@@ -184,6 +187,7 @@ export const es = {
     grams_only_for_gold_or_silver: 'Los gramos solo se usan para oro y plata.',
     invalid_amount: 'Escriba el precio.',
     invalid_date: 'Elija una fecha válida que no sea futura.',
+    invalid_payment: 'Lo recibido y el vuelto no cuadran. Revise los montos.',
     invalid_items: 'Agregue al menos un artículo (máximo 50).',
     sale_not_found: 'No se encontró la venta. Recargue la página.',
     sale_voided: 'Esa venta está anulada; ya no se puede corregir.',
@@ -278,7 +282,10 @@ export const es = {
 
   dashboard: {
     cashToday: 'Caja de hoy',
-    cashTodayHint: 'Lo que debe haber hoy en caja (sin ventas anuladas).',
+    cashTodayHint: 'Efectivo de las ventas de hoy, sin contar el fondo inicial.',
+    cashSales: 'Ventas',
+    exchange: 'cambio de dólares',
+    drawerNegative: 'Salió más de lo que entró: el vuelto se tomó del fondo inicial.',
     inDrawer: 'Efectivo en caja',
     salesCount: '{n} ventas',
     oneSale: '1 venta',

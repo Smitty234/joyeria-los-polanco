@@ -16,7 +16,7 @@ import {
 } from '../lib/api'
 import { formatDate, formatMoney, formatTime } from '../lib/format'
 import { fromDateInput, managuaDayRange } from '../lib/periods'
-import { describeMaterial, formatPrice, groupTickets, isGift, isPastDate, totalsOf } from '../lib/tickets'
+import { cashNote, describeMaterial, formatPrice, groupTickets, isGift, isPastDate, totalsOf } from '../lib/tickets'
 import { isManager } from '../lib/types'
 
 interface MySales {
@@ -137,6 +137,7 @@ function MySalesToday({ data, onEdit }: { data: MySales | null; onEdit: (s: Sale
               {items.map((s) => (
                 <MySaleLine key={s.id} sale={s} edit={data?.edits.get(s.id)} onEdit={onEdit} />
               ))}
+              {cashNote(items) && <p className="px-4 pb-3 text-xs text-stone-500 tabular-nums">💵 {cashNote(items)}</p>}
             </li>
           ))}
         </ul>

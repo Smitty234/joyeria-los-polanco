@@ -48,6 +48,10 @@ export interface Sale {
   suggested_amount: number | null
   voided: boolean
   edited_at: string | null
+  /** Cash handed over and change given, for the whole sale; null when not typed. */
+  received_usd: number | null
+  received_nio: number | null
+  change_nio: number | null
   categories: { name: string } | null
 }
 
@@ -124,6 +128,8 @@ export interface SaleTicket {
   paymentMethod: PaymentMethod
   /** "YYYY-MM-DD" in Managua; null = today. */
   soldOn: string | null
+  /** From "Calcular vuelto"; null = not typed. Only for new cash sales. */
+  cash: { receivedUsd: number; receivedNio: number; changeNio: number; rate: number | null } | null
 }
 
 export class SaleError extends Error {
@@ -149,6 +155,12 @@ export async function recordTicket(items: SaleItem[], ticket: SaleTicket): Promi
     p_currency: ticket.currency,
     p_payment_method: ticket.paymentMethod,
     p_sold_on: ticket.soldOn,
+    p_cash: ticket.cash && {
+      received_usd: ticket.cash.receivedUsd,
+      received_nio: ticket.cash.receivedNio,
+      change_nio: ticket.cash.changeNio,
+      rate: ticket.cash.rate,
+    },
   })
   if (error) throw toSaleError(error)
 }
@@ -165,6 +177,7 @@ function toSaleError(error: { message?: string }): SaleError {
     'invalid_amount',
     'invalid_date',
     'invalid_items',
+    'invalid_payment',
     'sale_not_found',
     'sale_voided',
     'edit_already_pending',
@@ -220,7 +233,7 @@ export async function fetchEditStates(saleIds: number[]): Promise<Map<number, Ed
 }
 
 const SALE_COLUMNS =
-  'id, created_at, sold_at, ticket_id, category_id, material, product_name, quantity, amount, currency, payment_method, metal_price_id, purity, grams, suggested_amount, voided, edited_at, categories(name)'
+  'id, created_at, sold_at, ticket_id, category_id, material, product_name, quantity, amount, currency, payment_method, metal_price_id, purity, grams, suggested_amount, voided, edited_at, received_usd, received_nio, change_nio, categories(name)'
 
 /** What the given seller typed in during [from, to), newest first (past-date sales included). */
 export async function fetchSalesBySeller(sellerId: string, from: Date, to: Date): Promise<Sale[]> {
@@ -372,6 +385,24 @@ export async function fetchSalesSummary(from: Date, to: Date): Promise<SummaryRo
     tickets: Number(r.tickets),
     gift_items: Number(r.gift_items),
   }))
+}
+
+/** Cash that really moved in the drawer, per currency. */
+export interface DrawerCash {
+  /** Cash sales charged in this currency. */
+  sales: number
+  /** Dollars received for C$ sales, change given in C$…; negative = it went out. */
+  exchange: number
+}
+
+export async function fetchCashDrawer(from: Date, to: Date): Promise<Record<Currency, DrawerCash>> {
+  const { data, error } = await supabase.rpc('cash_drawer', { p_from: from.toISOString(), p_to: to.toISOString() })
+  if (error) throw error
+  const out: Record<Currency, DrawerCash> = { NIO: { sales: 0, exchange: 0 }, USD: { sales: 0, exchange: 0 } }
+  for (const r of data as { currency: Currency; sales: number; exchange: number }[]) {
+    out[r.currency] = { sales: Number(r.sales), exchange: Number(r.exchange) }
+  }
+  return out
 }
 
 const OWNER_SALE_COLUMNS = `${SALE_COLUMNS}, seller_id, void_reason, seller:profiles!sales_seller_id_fkey(username, full_name)`

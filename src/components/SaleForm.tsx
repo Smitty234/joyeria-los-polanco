@@ -3,7 +3,7 @@ import { es, t, type Currency, type Material, type PaymentMethod } from '../i18n
 import { SaleError, type Category, type Sale, type SaleItem, type SaleRefs, type SaleTicket } from '../lib/api'
 import { formatMoney } from '../lib/format'
 import { FIRST_SALE_DAY, formatLongDay, fromDateInput, toDateInput } from '../lib/periods'
-import { applyPercent, parseDecimal, PRICE_ADJUST_PERCENTS, round2, suggestedAmount } from '../lib/pricing'
+import { applyPercent, cashChange, parseDecimal, PRICE_ADJUST_PERCENTS, readReceived, round2, suggestedAmount } from '../lib/pricing'
 import { describeMaterial, formatPrice } from '../lib/tickets'
 import { ChangeCalculator } from './ChangeCalculator'
 
@@ -49,6 +49,8 @@ export function SaleForm({
   const [today, setToday] = useState(() => toDateInput(new Date()))
   const [cart, setCart] = useState<CartItem[]>([])
   const [nextKey, setNextKey] = useState(1)
+  const [gotUsd, setGotUsd] = useState('')
+  const [gotNio, setGotNio] = useState('')
   // --- The item being typed ---
   const [categoryId, setCategoryId] = useState<number | null>(initial?.category_id ?? null)
   const [material, setMaterial] = useState<Material | null>(initial?.material ?? null)
@@ -81,6 +83,12 @@ export function SaleForm({
   const itemReady = !!category && !!material
   // Nothing to charge: no need to ask how it was paid.
   const onlyGifts = (cart.length > 0 || itemReady) && cartTotal === 0 && (!itemReady || gift)
+  const asksCash = !initial && payment === 'cash' && total > 0
+  const received = readReceived(gotUsd, gotNio)
+  const change =
+    asksCash && received.typed && received.usd != null && received.nio != null
+      ? cashChange(total, currency, { usd: received.usd, nio: received.nio }, refs.rate)
+      : null
   const soldDate = soldOn === null ? null : fromDateInput(soldOn)
 
   // --- Handlers ---------------------------------------------------------------
@@ -170,6 +178,7 @@ export function SaleForm({
       if (problem) return problem
     }
     if (!payment && !onlyGifts) return 'payment'
+    if (asksCash && received.typed && (!change || change.receivedNio <= 0 || change.changeNio < 0)) return 'received'
     return null
   }
 
@@ -186,11 +195,14 @@ export function SaleForm({
         currency,
         paymentMethod: payment ?? 'cash',
         soldOn,
+        cash: change && { receivedUsd: received.usd!, receivedNio: received.nio!, changeNio: change.changeNio, rate: refs.rate },
       })
       if (!initial) {
         resetItem()
         setCart([])
         setPayment(null)
+        setGotUsd('')
+        setGotNio('')
         setSoldOn(null) // the next sale starts on today again
       }
     } catch (err) {
@@ -504,7 +516,25 @@ export function SaleForm({
           </div>
         )}
 
-        {!initial && payment === 'cash' && total > 0 && <ChangeCalculator total={total} currency={currency} rate={refs.rate} />}
+        {asksCash && (
+          <div className={invalid === 'received' ? 'rounded-xl ring-2 ring-red-400 ring-offset-4' : undefined}>
+            <ChangeCalculator
+              total={total}
+              currency={currency}
+              rate={refs.rate}
+              usdText={gotUsd}
+              nioText={gotNio}
+              onUsd={(v) => {
+                setGotUsd(v)
+                setInvalid(null)
+              }}
+              onNio={(v) => {
+                setGotNio(v)
+                setInvalid(null)
+              }}
+            />
+          </div>
+        )}
 
         {extra}
 
