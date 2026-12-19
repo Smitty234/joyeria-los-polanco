@@ -73,7 +73,7 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 - **Administración** (owner):
   - **Precios del oro y la plata**: price per gram in C$ for each purity (add a purity, deactivate one), and the exchange rate C$ per US$. Each shows when it was last updated.
   - Categories: add, rename, reorder, deactivate, choose which materials each offers, and whether it tracks stock.
-  - Users: create accounts (the developer creates owners, owners create employees), change names, reset passwords, deactivate.
+  - Users: create accounts (the developer creates owners, owners create employees), change names, reset passwords, deactivate. The developer can also change a username, switch owner ↔ employee, and delete an account (people with sales are retired instead: no login, hidden, sales keep the name).
 - **Avisos** (owner/developer, with a count badge on the tab): sale corrections to approve or reject (before/after table) and forgotten-password requests ("Darle contraseña nueva" clears the notice).
 - After logging in, everyone sees "¡Hola, {nombre}! Buenos días/tardes/noches…"; the header keeps "Hola, {nombre}".
 

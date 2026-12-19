@@ -8,11 +8,15 @@
 //   developer -> creates owners; manages owners and employees
 //   owner     -> creates employees; manages employees
 //   anyone here may reset their own password or change their own name.
+//   Only the developer: change a username, change owner <-> employee, delete.
 //
 // Body: { action: 'create', username, full_name, password }  (role follows the caller)
 //       { action: 'reset_password', user_id, password }
 //       { action: 'set_active', user_id, active }
 //       { action: 'set_name', user_id, full_name }
+//       { action: 'set_username', user_id, username }        (developer)
+//       { action: 'set_role', user_id, role: 'owner'|'employee' } (developer)
+//       { action: 'delete_user', user_id }                    (developer) -> { ok, mode: 'deleted'|'retired' }
 // Reply: { ok: true, user_id? } or { error: '<code>' } with a 4xx/5xx status.
 //
 // Deployed with --no-verify-jwt (see supabase/config.toml): the gateway check
@@ -144,6 +148,77 @@ Deno.serve(async (req) => {
       const { error } = await admin.from('profiles').update({ full_name: fullName }).eq('id', userId)
       if (error) return reply({ error: 'update_failed' }, 500)
       return reply({ ok: true })
+    }
+
+    case 'set_username': {
+      if (callerRole !== 'developer') return reply({ error: 'not_authorized' }, 403)
+      if (!userId) return reply({ error: 'invalid_user' }, 400)
+      const username = String(body.username ?? '').trim().toLowerCase()
+      if (!USERNAME_RE.test(username)) return reply({ error: 'invalid_username' }, 400)
+      if (!(await canManage(userId, true))) return reply({ error: 'not_authorized' }, 403)
+      const { data: taken } = await admin.from('profiles').select('id').eq('username', username).neq('id', userId)
+      if (taken?.length) return reply({ error: 'username_taken' }, 409)
+      // The login email follows the username.
+      const { error } = await admin.auth.admin.updateUserById(userId, {
+        email: `${username}@${USERNAME_DOMAIN}`,
+        email_confirm: true,
+      })
+      if (error) {
+        const exists = /already|exists|registered/i.test(error.message)
+        return reply({ error: exists ? 'username_taken' : 'update_failed' }, exists ? 409 : 500)
+      }
+      const { error: profileError } = await admin.from('profiles').update({ username }).eq('id', userId)
+      if (profileError) return reply({ error: 'update_failed' }, 500)
+      return reply({ ok: true })
+    }
+
+    case 'set_role': {
+      if (callerRole !== 'developer') return reply({ error: 'not_authorized' }, 403)
+      if (!userId || userId === caller.user.id) return reply({ error: 'not_authorized' }, 403)
+      const role = body.role
+      if (role !== 'owner' && role !== 'employee') return reply({ error: 'invalid_role' }, 400)
+      if (!(await canManage(userId, false))) return reply({ error: 'not_authorized' }, 403)
+      const { error } = await admin.from('profiles').update({ role }).eq('id', userId)
+      if (error) return reply({ error: 'update_failed' }, 500)
+      await admin.auth.admin.updateUserById(userId, { app_metadata: { role } })
+      return reply({ ok: true })
+    }
+
+    case 'delete_user': {
+      if (callerRole !== 'developer') return reply({ error: 'not_authorized' }, 403)
+      if (!userId || userId === caller.user.id) return reply({ error: 'not_authorized' }, 403)
+      if (!(await canManage(userId, false))) return reply({ error: 'not_authorized' }, 403)
+      const { data: history, error: historyError } = await admin.rpc('user_has_history', { p_user_id: userId })
+      if (historyError) return reply({ error: 'update_failed' }, 500)
+
+      if (!history) {
+        // Nothing in the books points at this person: remove the login and the profile.
+        const { error } = await admin.auth.admin.deleteUser(userId)
+        if (error) return reply({ error: 'update_failed' }, 500)
+        return reply({ ok: true, mode: 'deleted' })
+      }
+
+      // Retire: no login ever again, hidden from the list, sales keep the name.
+      // The username gets a suffix so it can be given to someone new.
+      const { data: target } = await admin.from('profiles').select('username').eq('id', userId).single()
+      const retired = `${target?.username ?? 'usuario'}.borrado.${userId.slice(0, 6)}`
+      const { error: authError } = await admin.auth.admin.updateUserById(userId, {
+        email: `${retired}@${USERNAME_DOMAIN}`,
+        email_confirm: true,
+        ban_duration: BAN_FOREVER,
+      })
+      if (authError) return reply({ error: 'update_failed' }, 500)
+      const { error } = await admin
+        .from('profiles')
+        .update({ username: retired, active: false, deleted_at: new Date().toISOString() })
+        .eq('id', userId)
+      if (error) return reply({ error: 'update_failed' }, 500)
+      await admin
+        .from('password_requests')
+        .update({ status: 'dismissed', resolved_by: caller.user.id, resolved_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('status', 'pending')
+      return reply({ ok: true, mode: 'retired' })
     }
 
     default:

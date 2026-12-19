@@ -168,6 +168,7 @@ function query(rows: Row[], params: URLSearchParams): Row[] {
       if (op === 'eq') return String(cell) === v
       if (op === 'gte') return String(cell) >= v
       if (op === 'lt') return String(cell) < v
+      if (op === 'is') return v === 'null' ? cell == null : String(cell) === v
       if (op === 'in') return v.replace(/^\(|\)$/g, '').split(',').includes(String(cell))
       return true
     })
@@ -446,6 +447,31 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
       if (!allowed(false)) return json({ error: 'not_authorized' }, 403)
       target.active = body.active === true
       return json({ ok: true })
+    }
+    const developer = profileOf(uid)?.role === 'developer'
+    if (body.action === 'set_username') {
+      const username = String(body.username ?? '').trim().toLowerCase()
+      if (!developer || !allowed(true)) return json({ error: 'not_authorized' }, 403)
+      if (!/^[a-z0-9._-]{2,32}$/.test(username)) return json({ error: 'invalid_username' }, 400)
+      if (db.profiles.some((x) => x.username === username && x !== target)) return json({ error: 'username_taken' }, 409)
+      target.username = username
+      return json({ ok: true })
+    }
+    if (body.action === 'set_role') {
+      if (!developer || target.id === uid || !allowed(false)) return json({ error: 'not_authorized' }, 403)
+      if (body.role !== 'owner' && body.role !== 'employee') return json({ error: 'invalid_role' }, 400)
+      target.role = body.role
+      return json({ ok: true })
+    }
+    if (body.action === 'delete_user') {
+      if (!developer || target.id === uid || !allowed(false)) return json({ error: 'not_authorized' }, 403)
+      const history = db.sales.some((x) => x.seller_id === target.id) || db.inventory_movements.some((m) => m.user_id === target.id)
+      if (!history) {
+        db.profiles.splice(db.profiles.indexOf(target), 1)
+        return json({ ok: true, mode: 'deleted' })
+      }
+      Object.assign(target, { username: `${target.username}.borrado.${String(target.id).slice(0, 6)}`, active: false, deleted_at: now() })
+      return json({ ok: true, mode: 'retired' })
     }
     if (body.action === 'set_name') {
       const name = String(body.full_name ?? '').trim()

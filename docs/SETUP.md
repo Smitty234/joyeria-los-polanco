@@ -143,7 +143,8 @@ create employees. Accounts can't be promoted from the app, so this is done once 
    ```sql
    update public.profiles set role = 'developer' where username = 'susan';
    ```
-3. Susan logs out and in again. She now sees every screen, and new accounts she creates are owners.
+3. Susan logs out and in again. She now sees every screen, and new accounts she creates are owners. In
+   **Usuarios → Editar** she can also change a username, switch owner ↔ employee, and delete an account.
 
 ## 7. Keep Supabase awake
 

@@ -30,7 +30,7 @@ export default function UsersSection() {
   const [users, setUsers] = useState<UserRow[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [resetFor, setResetFor] = useState<UserRow | null>(null)
-  const [renaming, setRenaming] = useState<UserRow | null>(null)
+  const [editing, setEditing] = useState<UserRow | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const { toast, show, hide } = useToast()
 
@@ -100,10 +100,10 @@ export default function UsersSection() {
               <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                 <button
                   type="button"
-                  onClick={() => setRenaming(u)}
+                  onClick={() => setEditing(u)}
                   className="rounded-lg border border-stone-300 px-3 py-1.5 text-sm hover:border-gold-500"
                 >
-                  {es.users.editName}
+                  {es.users.edit}
                 </button>
                 <button
                   type="button"
@@ -143,13 +143,15 @@ export default function UsersSection() {
         onError={(err) => show(errorText(err), 'error')}
       />
 
-      {renaming && (
-        <NameDialog
-          user={renaming}
-          onClose={() => setRenaming(null)}
-          onDone={async () => {
-            setRenaming(null)
-            show(es.users.nameSaved)
+      {editing && (
+        <EditUserDialog
+          user={editing}
+          self={editing.id === myId}
+          developer={myRole === 'developer'}
+          onClose={() => setEditing(null)}
+          onDone={async (message) => {
+            setEditing(null)
+            show(message)
             await reload()
           }}
         />
@@ -255,20 +257,64 @@ function CreateUserForm({
   )
 }
 
-function NameDialog({ user, onClose, onDone }: { user: UserRow; onClose: () => void; onDone: () => void }) {
+/**
+ * Name for anyone the caller may manage. The developer also changes the username,
+ * switches owner ↔ employee and deletes the account (not her own).
+ */
+function EditUserDialog({
+  user,
+  self,
+  developer,
+  onClose,
+  onDone,
+}: {
+  user: UserRow
+  self: boolean
+  developer: boolean
+  onClose: () => void
+  onDone: (message: string) => void
+}) {
   const [name, setName] = useState(user.full_name)
+  const [username, setUsername] = useState(user.username)
+  const [role, setRole] = useState<Role>(user.role)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const canChangeRole = developer && !self && user.role !== 'developer'
+  const canDelete = developer && !self && user.role !== 'developer'
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
-    const clean = name.trim()
-    if (!clean || clean.length > 60) return setError(es.userError.invalid_name)
+    const cleanName = name.trim()
+    const cleanUsername = username.trim().toLowerCase()
+    if (!cleanName || cleanName.length > 60) return setError(es.userError.invalid_name)
+    if (!/^[a-z0-9._-]{2,32}$/.test(cleanUsername)) return setError(es.userError.invalid_username)
+    const steps: (() => Promise<unknown>)[] = []
+    if (cleanName !== user.full_name) steps.push(() => manageUser({ action: 'set_name', user_id: user.id, full_name: cleanName }))
+    if (developer && cleanUsername !== user.username) {
+      steps.push(() => manageUser({ action: 'set_username', user_id: user.id, username: cleanUsername }))
+    }
+    if (canChangeRole && role !== user.role && role !== 'developer') {
+      steps.push(() => manageUser({ action: 'set_role', user_id: user.id, role }))
+    }
+    if (!steps.length) return setError(es.users.noChanges)
     setBusy(true)
     setError(null)
     try {
-      await manageUser({ action: 'set_name', user_id: user.id, full_name: clean })
-      onDone()
+      for (const step of steps) await step()
+      onDone(es.users.saved)
+    } catch (err) {
+      setError(errorText(err))
+      setBusy(false)
+    }
+  }
+
+  async function onDelete() {
+    setBusy(true)
+    setError(null)
+    try {
+      const { mode } = await manageUser({ action: 'delete_user', user_id: user.id })
+      onDone(mode === 'retired' ? es.users.retired : es.users.deleted)
     } catch (err) {
       setError(errorText(err))
       setBusy(false)
@@ -276,12 +322,45 @@ function NameDialog({ user, onClose, onDone }: { user: UserRow; onClose: () => v
   }
 
   return (
-    <Modal title={`${es.users.editName}: ${user.username}`} onClose={onClose}>
+    <Modal title={`${es.users.editTitle}: ${user.full_name || user.username}`} onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
         <label className="block space-y-1">
           <span className="text-sm font-medium text-stone-600">{es.users.fullName}</span>
           <input data-autofocus value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" className={fieldClass} />
         </label>
+        {developer && (
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-stone-600">{es.users.username}</span>
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className={fieldClass}
+            />
+            <span className="block text-xs text-stone-500">{es.users.usernameChangeHint}</span>
+          </label>
+        )}
+        {canChangeRole && (
+          <div className="space-y-1">
+            <span className="block text-sm font-medium text-stone-600">{es.users.type}</span>
+            <div className="flex overflow-hidden rounded-lg border border-stone-300">
+              {(['employee', 'owner'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  aria-pressed={role === r}
+                  onClick={() => setRole(r)}
+                  className={`flex-1 px-3 py-2.5 font-medium ${role === r ? 'bg-stone-900 text-gold-300' : 'bg-white text-stone-700'}`}
+                >
+                  {es.roles[r]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-sm text-red-700">
             {error}
@@ -292,9 +371,46 @@ function NameDialog({ user, onClose, onDone }: { user: UserRow; onClose: () => v
           disabled={busy}
           className="w-full rounded-xl bg-gold-500 px-6 py-3 font-semibold text-black hover:bg-gold-400 disabled:opacity-60"
         >
-          {es.users.saveName}
+          {es.users.saveChanges}
         </button>
       </form>
+
+      {canDelete && (
+        <div className="mt-6 border-t border-stone-200 pt-4">
+          {!confirmDelete ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="w-full rounded-xl border border-red-200 px-6 py-2.5 font-medium text-red-700 hover:bg-red-50"
+            >
+              {es.users.deleteUser}
+            </button>
+          ) : (
+            <div className="space-y-3 rounded-xl bg-red-50 p-4">
+              <p className="font-semibold text-red-900">{t(es.users.confirmDelete, { name: user.full_name || user.username })}</p>
+              <p className="text-sm text-red-800">{es.users.deleteHistoryNote}</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onDelete()}
+                  className="flex-1 rounded-lg bg-red-700 px-4 py-2.5 font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+                >
+                  {es.users.deleteConfirm}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(false)}
+                  className="flex-1 rounded-lg border border-stone-300 bg-white px-4 py-2.5 hover:border-stone-500"
+                >
+                  {es.common.cancel}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
   )
 }

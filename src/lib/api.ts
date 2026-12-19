@@ -272,6 +272,7 @@ export async function fetchProfiles(): Promise<UserRow[]> {
   const { data, error } = await supabase
     .from('profiles')
     .select('id, username, full_name, role, active, created_at')
+    .is('deleted_at', null) // deleted accounts that had history stay only for old records
     .order('active', { ascending: false })
     .order('full_name')
   if (error) throw error
@@ -292,11 +293,15 @@ type UserAction =
   | { action: 'reset_password'; user_id: string; password: string }
   | { action: 'set_active'; user_id: string; active: boolean }
   | { action: 'set_name'; user_id: string; full_name: string }
+  // Developer only:
+  | { action: 'set_username'; user_id: string; username: string }
+  | { action: 'set_role'; user_id: string; role: 'owner' | 'employee' }
+  | { action: 'delete_user'; user_id: string }
 
 /** Calls the create-user Edge Function (service key stays on the server). */
-export async function manageUser(body: UserAction): Promise<void> {
-  const { error } = await supabase.functions.invoke('create-user', { body })
-  if (!error) return
+export async function manageUser(body: UserAction): Promise<{ mode?: 'deleted' | 'retired' }> {
+  const { data, error } = await supabase.functions.invoke('create-user', { body })
+  if (!error) return (data ?? {}) as { mode?: 'deleted' | 'retired' }
   if (error instanceof FunctionsHttpError) {
     const res = error.context as Response
     if (res.status === 404) throw new UserAdminError('not_deployed')
