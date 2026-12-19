@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { es, t, type Currency, type Material, type PaymentMethod } from '../i18n/es'
 import { SaleError, type Category, type Sale, type SaleItem, type SaleRefs, type SaleTicket } from '../lib/api'
 import { formatMoney } from '../lib/format'
@@ -19,12 +19,14 @@ interface CartItem extends SaleItem {
   key: number
   label: string
   detail: string
+  /** What was typed, so "Editar" fills the form exactly as it was (the % chip included). */
+  draft: { gramsText: string; percent: number | null; manualAmount: string | null; gift: boolean }
 }
 
 /**
  * The sale fields: date, then the item (category → material → purity + grams → suggested
  * price + % chips or gift → quantity, name), then payment. "Nueva venta" can add more items
- * to the same sale; "Corregir venta" (`initial`) edits one item.
+ * to the same sale and change them before saving; "Corregir venta" (`initial`) edits one item.
  * `onSave` gets the checked values; if it throws a SaleError the message is shown here.
  */
 export function SaleForm({
@@ -49,6 +51,9 @@ export function SaleForm({
   const [today, setToday] = useState(() => toDateInput(new Date()))
   const [cart, setCart] = useState<CartItem[]>([])
   const [nextKey, setNextKey] = useState(1)
+  /** The added item loaded in the form; `currency` is what to go back to if the edit is cancelled. */
+  const [editing, setEditing] = useState<{ key: number; currency: Currency } | null>(null)
+  const itemRef = useRef<HTMLDivElement>(null)
   const [gotUsd, setGotUsd] = useState('')
   const [gotNio, setGotNio] = useState('')
   // --- The item being typed ---
@@ -78,11 +83,12 @@ export function SaleForm({
     isMetal(material) && metalPrice && grams ? suggestedAmount(grams, metalPrice.price_per_gram, currency, refs.rate) : null
   const amountText = manualAmount ?? (suggested != null ? applyPercent(suggested, percent ?? 0).toFixed(2) : '')
   const amount = gift ? 0 : parseDecimal(amountText)
-  const cartTotal = round2(cart.reduce((a, i) => a + i.amount, 0))
-  const total = round2(cartTotal + (category ? (amount ?? 0) : 0))
+  const others = cart.filter((i) => i.key !== editing?.key)
+  const othersTotal = round2(others.reduce((a, i) => a + i.amount, 0))
+  const total = round2(othersTotal + (category ? (amount ?? 0) : 0))
   const itemReady = !!category && !!material
   // Nothing to charge: no need to ask how it was paid.
-  const onlyGifts = (cart.length > 0 || itemReady) && cartTotal === 0 && (!itemReady || gift)
+  const onlyGifts = (cart.length > 0 || itemReady) && othersTotal === 0 && (!itemReady || gift)
   const asksCash = !initial && payment === 'cash' && total > 0
   const received = readReceived(gotUsd, gotNio)
   const change =
@@ -115,6 +121,7 @@ export function SaleForm({
   }
 
   function resetItem() {
+    setEditing(null)
     setCategoryId(null)
     setMaterial(null)
     setMetalPriceId(null)
@@ -151,23 +158,61 @@ export function SaleForm({
     }
   }
 
-  function addToCart() {
+  /** Puts the item being typed in the list: in its own place when it was being edited. False if it has a problem. */
+  function storeItem(): boolean {
     const problem = validateItem()
     setInvalid(problem)
-    if (problem) return
+    if (problem) return false
     const item = currentItem()
-    setCart([
-      ...cart,
-      {
-        ...item,
-        key: nextKey,
-        label: category!.name + (item.quantity > 1 ? ` × ${item.quantity}` : ''),
-        detail: [describeMaterial({ ...item, purity: metalPrice?.purity ?? null }), item.productName.trim()].filter(Boolean).join(' · '),
-      },
-    ])
-    setNextKey(nextKey + 1)
+    const stored: CartItem = {
+      ...item,
+      key: editing?.key ?? nextKey,
+      label: category!.name + (item.quantity > 1 ? ` × ${item.quantity}` : ''),
+      detail: [describeMaterial({ ...item, purity: metalPrice?.purity ?? null }), item.productName.trim()].filter(Boolean).join(' · '),
+      draft: { gramsText, percent, manualAmount, gift },
+    }
+    if (editing) {
+      setCart(cart.map((i) => (i.key === editing.key ? stored : i)))
+    } else {
+      setCart([...cart, stored])
+      setNextKey(nextKey + 1)
+    }
+    return true
+  }
+
+  function addToCart() {
+    if (!storeItem()) return
     resetItem()
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function editItem(i: CartItem) {
+    itemRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    if (editing?.key === i.key) return
+    // Keep what is being typed; if it is incomplete, show what is missing instead of losing it.
+    if (category && !storeItem()) return
+    setEditing({ key: i.key, currency })
+    setCategoryId(i.categoryId)
+    setMaterial(i.material)
+    setMetalPriceId(i.metalPriceId)
+    setGramsText(i.draft.gramsText)
+    setPercent(i.draft.percent)
+    setManualAmount(i.draft.manualAmount)
+    setGift(i.draft.gift)
+    setQuantity(i.quantity)
+    setProductName(i.productName)
+    setInvalid(null)
+  }
+
+  /** Empties the form; an item being edited stays in the list as it was. */
+  function discardItem() {
+    if (editing) setCurrency(editing.currency)
+    resetItem()
+  }
+
+  function removeItem(key: number) {
+    setCart(cart.filter((x) => x.key !== key))
+    if (editing?.key === key) resetItem()
   }
 
   function validate(): ValidationKey | null {
@@ -191,7 +236,12 @@ export function SaleForm({
 
     setSubmitting(true)
     try {
-      await onSave(category ? [...cart, currentItem()] : cart, {
+      const items: SaleItem[] = !category
+        ? cart
+        : editing
+          ? cart.map((i) => (i.key === editing.key ? currentItem() : i))
+          : [...cart, currentItem()]
+      await onSave(items, {
         currency,
         paymentMethod: payment ?? 'cash',
         soldOn,
@@ -259,33 +309,52 @@ export function SaleForm({
               {es.sale.cart} ({cart.length})
             </h2>
             <ul className="divide-y divide-stone-100">
-              {cart.map((i) => (
-                <li key={i.key} className="flex items-center gap-3 px-4 py-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{i.label}</div>
-                    <div className="truncate text-sm text-stone-500">{i.detail}</div>
-                  </div>
-                  <div className="shrink-0 font-semibold tabular-nums">{formatPrice(i.amount, currency)}</div>
-                  <button
-                    type="button"
-                    aria-label={`${es.sale.removeItem}: ${i.label}`}
-                    onClick={() => setCart(cart.filter((x) => x.key !== i.key))}
-                    className="shrink-0 rounded-md px-2 py-1 text-sm font-medium text-red-700 hover:bg-red-50"
-                  >
-                    {es.sale.removeItem}
-                  </button>
-                </li>
-              ))}
+              {cart.map((i) => {
+                const isEditing = i.key === editing?.key
+                return (
+                  <li key={i.key} className={`px-4 py-3 ${isEditing ? 'bg-gold-200/40' : ''}`}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-medium">{i.label}</div>
+                        <div className="truncate text-sm text-stone-500">{i.detail}</div>
+                      </div>
+                      <div className="shrink-0 font-semibold tabular-nums">
+                        {isEditing ? <span className="text-sm text-gold-700">{es.sale.editingTag}</span> : formatPrice(i.amount, currency)}
+                      </div>
+                    </div>
+                    <div className="mt-1 flex justify-end gap-1">
+                      {!isEditing && (
+                        <button
+                          type="button"
+                          aria-label={`${es.sale.editItem}: ${i.label}`}
+                          onClick={() => editItem(i)}
+                          className="rounded-md px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+                        >
+                          {es.sale.editItem}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`${es.sale.removeItem}: ${i.label}`}
+                        onClick={() => removeItem(i.key)}
+                        className="rounded-md px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50"
+                      >
+                        {es.sale.removeItem}
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
           </section>
         )}
 
         {cart.length > 0 && (
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xl font-semibold">{es.sale.nextItem}</h2>
+          <div ref={itemRef} className="flex scroll-mt-4 items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">{editing ? es.sale.editingItem : es.sale.nextItem}</h2>
             {category && (
-              <button type="button" onClick={resetItem} className="rounded-md px-2 py-1 text-sm font-medium text-red-700 hover:bg-red-50">
-                {es.sale.discardItem}
+              <button type="button" onClick={discardItem} className="rounded-md px-2 py-1 text-sm font-medium text-red-700 hover:bg-red-50">
+                {editing ? es.sale.cancelEdit : es.sale.discardItem}
               </button>
             )}
           </div>
@@ -372,7 +441,7 @@ export function SaleForm({
             </button>
 
             {!gift &&
-              (cart.length > 0 ? (
+              (others.length > 0 ? (
                 <p className="text-sm text-stone-500">
                   {es.sale.currency}: <strong>{es.currencyName[currency]}</strong>. {es.sale.currencyLocked}
                 </p>
@@ -483,7 +552,7 @@ export function SaleForm({
                 onClick={addToCart}
                 className="w-full rounded-xl border-2 border-dashed border-stone-400 px-4 py-3 text-lg font-semibold text-stone-700 transition hover:border-gold-500 hover:text-stone-900"
               >
-                {es.sale.addItem}
+                {editing ? es.sale.saveItem : es.sale.addItem}
               </button>
             )}
           </>

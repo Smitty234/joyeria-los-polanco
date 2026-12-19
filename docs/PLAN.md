@@ -65,7 +65,7 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
   3. For Oro/Plata: purity buttons (10K / 14K / 18K, or 925) and "Gramos". The screen shows "Precio sugerido" (grams × price per gram, converted with the exchange rate when US$ is selected).
   4. Price field, pre-filled with the suggestion and still editable, with chips **−20 −15 −10 −5 +5 +10 +15 +20 %** of the suggested price.
   5. Optional "Nombre del producto (opcional)", quantity stepper, C$/USD toggle, **Efectivo / Tarjeta**, then "Registrar venta".
-  6. "Es un regalo" hides the price (amount 0, stock still goes down). "+ Agregar otro artículo" puts the item in the list "Artículos de esta venta" and clears the form for the next one; all items share date, currency and payment.
+  6. "Es un regalo" hides the price (amount 0, stock still goes down). "+ Agregar otro artículo" puts the item in the list "Artículos de esta venta" and clears the form for the next one. Each added item has "Editar" (loads it back in the form) and "Quitar" until the sale is registered; all items share date, currency and payment.
   7. With Efectivo, "Calcular vuelto": type what the customer hands over in US$, C$ or both and it shows the change in C$ (or what is missing), using the app's exchange rate. It is optional; when typed it is saved with the sale (0008) so "Caja de hoy" counts the cash that really moved.
 
   If the owner hasn't set the price for a purity yet (or the exchange rate for a US$ sale), the screen says so and the price is typed by hand. A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
