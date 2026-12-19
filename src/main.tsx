@@ -2,7 +2,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { startUpdateChecks } from './lib/pwa'
 import { MOCK_API } from './lib/supabase'
+
+startUpdateChecks()
 
 const root = createRoot(document.getElementById('root')!)
 const render = () =>

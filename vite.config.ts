@@ -11,7 +11,10 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new version waits until the user taps Actualizar (src/lib/pwa.ts) or closes the app,
+      // so a sale being typed is never reloaded away.
+      registerType: 'prompt',
+      injectRegister: false,
       includeAssets: ['favicon.png', 'apple-touch-icon.png'],
       // The manifest is shown by the phone's OS, so its text is Spanish.
       manifest: {

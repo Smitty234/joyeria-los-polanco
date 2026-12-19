@@ -5,6 +5,7 @@ import { RequireRole } from './auth/RequireRole'
 import { homePath, useAuth } from './auth/useAuth'
 import { AppLayout } from './components/AppLayout'
 import { FullScreenLoading } from './components/FullScreenLoading'
+import { UpdateBanner } from './components/UpdateBanner'
 import Login from './pages/Login'
 import NewSale from './pages/NewSale'
 import { MANAGER_ROLES } from './lib/types'
@@ -30,6 +31,7 @@ function HomeRedirect() {
 export default function App() {
   return (
     <AuthProvider>
+      <UpdateBanner />
       <HashRouter>
         <Routes>
           <Route path="/login" element={<Login />} />

@@ -17,6 +17,11 @@ export const es = {
     install: 'Instalar app',
   },
 
+  update: {
+    ready: 'Hay una versión nueva de la app.',
+    now: 'Actualizar',
+  },
+
   // Welcome message after logging in.
   greeting: {
     hello: '¡Hola, {name}!',
