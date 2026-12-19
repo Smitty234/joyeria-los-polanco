@@ -65,6 +65,7 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
   4. Price field, pre-filled with the suggestion and still editable, with chips **−20 −15 −10 −5 +5 +10 +15 +20 %** of the suggested price.
   5. Optional "Nombre del producto (opcional)", quantity stepper, C$/USD toggle, **Efectivo / Tarjeta**, then "Registrar venta".
   6. "Es un regalo" hides the price (amount 0, stock still goes down). "+ Agregar otro artículo" puts the item in the list "Artículos de esta venta" and clears the form for the next one; all items share date, currency and payment.
+  7. With Efectivo, "Calcular vuelto": type what the customer hands over in US$, C$ or both and it shows the change in C$ (or what is missing), using the app's exchange rate. It is only a help and isn't saved, so "Caja de hoy" still counts the sale in its own currency.
 
   If the owner hasn't set the price for a purity yet (or the exchange rate for a US$ sale), the screen says so and the price is typed by hand. A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
 - **Ventas** (owner dashboard):

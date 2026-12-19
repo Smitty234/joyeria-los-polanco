@@ -73,7 +73,8 @@ export default function NewSale() {
             const day = ticket.soldOn ? fromDateInput(ticket.soldOn) : null
             show(`${es.sale.recorded}: ${formatPrice(total, ticket.currency)}${day ? ` · ${formatDate(day)}` : ''}`)
             window.scrollTo({ top: 0, behavior: 'smooth' })
-            setMySales(await fetchMySales())
+            // Not awaited: the form must clear at once, or a slow reload would wipe the next sale.
+            void fetchMySales().then(setMySales)
           }}
         />
       </div>

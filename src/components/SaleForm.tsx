@@ -5,6 +5,7 @@ import { formatMoney } from '../lib/format'
 import { FIRST_SALE_DAY, formatLongDay, fromDateInput, toDateInput } from '../lib/periods'
 import { applyPercent, parseDecimal, PRICE_ADJUST_PERCENTS, round2, suggestedAmount } from '../lib/pricing'
 import { describeMaterial, formatPrice } from '../lib/tickets'
+import { ChangeCalculator } from './ChangeCalculator'
 
 const MATERIALS: Material[] = ['gold', 'silver', 'other']
 const CURRENCIES: Currency[] = ['NIO', 'USD']
@@ -502,6 +503,8 @@ export function SaleForm({
             <span className="text-2xl font-semibold tabular-nums">{formatMoney(total, currency)}</span>
           </div>
         )}
+
+        {!initial && payment === 'cash' && total > 0 && <ChangeCalculator total={total} currency={currency} rate={refs.rate} />}
 
         {extra}
 

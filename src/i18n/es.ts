@@ -148,6 +148,22 @@ export const es = {
     edited: 'Corregida',
   },
 
+  // Change calculator on cash sales (not saved).
+  change: {
+    title: 'Calcular vuelto',
+    toCharge: 'Total a cobrar',
+    rate: 'Tipo de cambio: C$ {rate} por dólar',
+    gotUsd: 'Recibe en dólares',
+    gotNio: 'Recibe en córdobas',
+    giveBack: 'Vuelto en córdobas',
+    exact: 'Pago exacto. No hay vuelto.',
+    short: 'Todavía falta',
+    orUsd: 'o {amount}',
+    received: '{usd} = {nio}',
+    invalid: 'Revise los números.',
+    missingRate: 'Falta el tipo de cambio. El dueño lo pone en Administración → Precios.',
+  },
+
   saleValidation: {
     category: 'Elija una categoría.',
     material: 'Elija el material.',

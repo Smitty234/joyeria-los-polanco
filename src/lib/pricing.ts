@@ -28,6 +28,41 @@ export function applyPercent(base: number, percent: number): number {
   return round2(base * (1 + percent / 100))
 }
 
+export interface CashChange {
+  totalNio: number
+  /** Rounded up to the cent, so that many dollars always cover the total. Null without a rate. */
+  totalUsd: number | null
+  receivedNio: number
+  /** What to give back in C$; negative = what is still missing. */
+  changeNio: number
+  changeUsd: number | null
+}
+
+const ceil2 = (n: number) => Math.ceil(round2(n * 100)) / 100
+
+/**
+ * Change in C$ for a cash sale paid in US$, C$ or both.
+ * Returns null when the exchange rate is needed but not set.
+ */
+export function cashChange(
+  total: number,
+  currency: Currency,
+  received: { usd: number; nio: number },
+  rate: number | null,
+): CashChange | null {
+  if (!rate && (currency === 'USD' || received.usd > 0)) return null
+  const totalNio = currency === 'NIO' ? total : round2(total * rate!)
+  const receivedNio = round2(received.nio + (received.usd > 0 ? round2(received.usd * rate!) : 0))
+  const changeNio = round2(receivedNio - totalNio)
+  return {
+    totalNio,
+    totalUsd: currency === 'USD' ? total : rate ? ceil2(total / rate) : null,
+    receivedNio,
+    changeNio,
+    changeUsd: !rate ? null : changeNio < 0 ? -ceil2(-changeNio / rate) : round2(changeNio / rate),
+  }
+}
+
 /**
  * Parses what staff type into a number field. Prices: "9,000.50" (comma = thousands).
  * Grams: "3,5" is also read as 3.5, since a weight never has a thousands separator.
