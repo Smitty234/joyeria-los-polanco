@@ -27,9 +27,14 @@ export interface MetalPrice {
   updated_at: string
 }
 
+/** One item of a sale. Items bought together share `ticket_id`. A gift has amount 0. */
 export interface Sale {
   id: number
+  /** When it was typed in. */
   created_at: string
+  /** The day it belongs to: equals created_at unless it was registered with a past date. */
+  sold_at: string
+  ticket_id: string
   category_id: number
   material: Material
   product_name: string | null
@@ -102,16 +107,23 @@ export async function loadSaleRefs(): Promise<SaleRefs> {
 
 // --- Sales --------------------------------------------------------------------
 
-export interface NewSale {
+export interface SaleItem {
   categoryId: number
   material: Material
+  /** Total charged for the item; 0 = gift. */
   amount: number
-  currency: Currency
-  paymentMethod: PaymentMethod
   quantity: number
   productName: string
   metalPriceId: number | null
   grams: number | null
+}
+
+/** What all the items of a sale share. */
+export interface SaleTicket {
+  currency: Currency
+  paymentMethod: PaymentMethod
+  /** "YYYY-MM-DD" in Managua; null = today. */
+  soldOn: string | null
 }
 
 export class SaleError extends Error {
@@ -122,23 +134,26 @@ export class SaleError extends Error {
   }
 }
 
-export async function recordSale(s: NewSale): Promise<Sale> {
-  const { data, error } = await supabase.rpc('record_sale', {
-    p_category_id: s.categoryId,
-    p_material: s.material,
-    p_amount: s.amount,
-    p_currency: s.currency,
-    p_payment_method: s.paymentMethod,
-    p_quantity: s.quantity,
-    p_product_name: s.productName,
-    p_metal_price_id: s.metalPriceId,
-    p_grams: s.grams,
+/** Records one sale with all its items (all or none). */
+export async function recordTicket(items: SaleItem[], ticket: SaleTicket): Promise<void> {
+  const { error } = await supabase.rpc('record_ticket', {
+    p_items: items.map((s) => ({
+      category_id: s.categoryId,
+      material: s.material,
+      amount: s.amount,
+      quantity: s.quantity,
+      product_name: s.productName,
+      metal_price_id: s.metalPriceId,
+      grams: s.grams,
+    })),
+    p_currency: ticket.currency,
+    p_payment_method: ticket.paymentMethod,
+    p_sold_on: ticket.soldOn,
   })
   if (error) throw toSaleError(error)
-  return data as Sale
 }
 
-/** Maps an exception raised by record_sale / request_sale_edit to a message key. */
+/** Maps an exception raised by record_ticket / request_sale_edit to a message key. */
 function toSaleError(error: { message?: string }): SaleError {
   const known: SaleErrorKey[] = [
     'not_authorized',
@@ -148,6 +163,8 @@ function toSaleError(error: { message?: string }): SaleError {
     'invalid_metal_price',
     'grams_only_for_gold_or_silver',
     'invalid_amount',
+    'invalid_date',
+    'invalid_items',
     'sale_not_found',
     'sale_voided',
     'edit_already_pending',
@@ -163,19 +180,20 @@ export type EditStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
  * Asks to correct a sale. For staff it waits for approval ('pending');
  * for the owner or the developer it applies at once ('approved').
  */
-export async function requestSaleEdit(saleId: number, s: NewSale, reason: string): Promise<EditStatus> {
+export async function requestSaleEdit(saleId: number, s: SaleItem, ticket: SaleTicket, reason: string): Promise<EditStatus> {
   const { data, error } = await supabase.rpc('request_sale_edit', {
     p_sale_id: saleId,
     p_category_id: s.categoryId,
     p_material: s.material,
     p_amount: s.amount,
-    p_currency: s.currency,
-    p_payment_method: s.paymentMethod,
+    p_currency: ticket.currency,
+    p_payment_method: ticket.paymentMethod,
     p_quantity: s.quantity,
     p_product_name: s.productName,
     p_metal_price_id: s.metalPriceId,
     p_grams: s.grams,
     p_reason: reason,
+    p_sold_on: ticket.soldOn,
   })
   if (error) throw toSaleError(error)
   return (data as { status: EditStatus }).status
@@ -202,9 +220,9 @@ export async function fetchEditStates(saleIds: number[]): Promise<Map<number, Ed
 }
 
 const SALE_COLUMNS =
-  'id, created_at, category_id, material, product_name, quantity, amount, currency, payment_method, metal_price_id, purity, grams, suggested_amount, voided, edited_at, categories(name)'
+  'id, created_at, sold_at, ticket_id, category_id, material, product_name, quantity, amount, currency, payment_method, metal_price_id, purity, grams, suggested_amount, voided, edited_at, categories(name)'
 
-/** The given seller's sales in [from, to), newest first. */
+/** What the given seller typed in during [from, to), newest first (past-date sales included). */
 export async function fetchSalesBySeller(sellerId: string, from: Date, to: Date): Promise<Sale[]> {
   const { data, error } = await supabase
     .from('sales')
@@ -213,6 +231,7 @@ export async function fetchSalesBySeller(sellerId: string, from: Date, to: Date)
     .gte('created_at', from.toISOString())
     .lt('created_at', to.toISOString())
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
   if (error) throw error
   return (data as unknown as Sale[]).map((r) => ({
     ...r,
@@ -336,6 +355,9 @@ export interface SummaryRow {
   items: number
   grams: number
   total: number
+  /** Sales with something paid, each counted once per currency: safe to add up. */
+  tickets: number
+  gift_items: number
 }
 
 export async function fetchSalesSummary(from: Date, to: Date): Promise<SummaryRow[]> {
@@ -347,22 +369,24 @@ export async function fetchSalesSummary(from: Date, to: Date): Promise<SummaryRo
     items: Number(r.items),
     grams: Number(r.grams ?? 0),
     total: Number(r.total),
+    tickets: Number(r.tickets),
+    gift_items: Number(r.gift_items),
   }))
 }
 
 const OWNER_SALE_COLUMNS = `${SALE_COLUMNS}, seller_id, void_reason, seller:profiles!sales_seller_id_fkey(username, full_name)`
 const PAGE = 1000 // PostgREST returns at most 1000 rows per request
 
-/** All sales in [from, to), newest first, optionally for one seller. */
+/** All sales whose day is in [from, to), newest first, optionally for one seller. */
 export async function fetchSales(from: Date, to: Date, sellerId?: string): Promise<OwnerSale[]> {
   const rows: OwnerSale[] = []
   for (let offset = 0; ; offset += PAGE) {
     let q = supabase
       .from('sales')
       .select(OWNER_SALE_COLUMNS)
-      .gte('created_at', from.toISOString())
-      .lt('created_at', to.toISOString())
-      .order('created_at', { ascending: false })
+      .gte('sold_at', from.toISOString())
+      .lt('sold_at', to.toISOString())
+      .order('sold_at', { ascending: false })
       .order('id', { ascending: false })
       .range(offset, offset + PAGE - 1)
     if (sellerId) q = q.eq('seller_id', sellerId)
@@ -381,6 +405,12 @@ export async function fetchSales(from: Date, to: Date, sellerId?: string): Promi
 
 export async function voidSale(id: number, reason: string): Promise<void> {
   const { error } = await supabase.rpc('void_sale', { p_sale_id: id, p_reason: reason })
+  if (error) throw error
+}
+
+/** Voids every item of the sale that isn't voided yet. */
+export async function voidTicket(ticketId: string, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('void_ticket', { p_ticket_id: ticketId, p_reason: reason })
   if (error) throw error
 }
 
@@ -461,6 +491,8 @@ export interface PendingEdit {
   payment_method: PaymentMethod
   purity: string | null
   grams: number | null
+  /** The corrected date; null = not changed. */
+  sold_at: string | null
   category: { name: string } | null
   requester: { username: string; full_name: string } | null
   sale: Sale
@@ -470,7 +502,7 @@ export async function fetchPendingEdits(): Promise<PendingEdit[]> {
   const { data, error } = await supabase
     .from('sale_edit_requests')
     .select(
-      `id, created_at, reason, category_id, material, product_name, quantity, amount, currency, payment_method, purity, grams,
+      `id, created_at, reason, category_id, material, product_name, quantity, amount, currency, payment_method, purity, grams, sold_at,
        category:categories(name),
        requester:profiles!sale_edit_requests_requested_by_fkey(username, full_name),
        sale:sales(${SALE_COLUMNS})`,

@@ -101,6 +101,8 @@ function addMovement(m: { category_id: unknown; material: unknown; delta: number
       const sale: Row = {
         id: db.sales.length + 1,
         created_at: new Date(at).toISOString(),
+        sold_at: new Date(at).toISOString(),
+        ticket_id: crypto.randomUUID(),
         category_id: cat.id,
         material,
         product_name: rnd() < 0.3 ? pick(['Cadena cubana', 'Argollas', 'Anillo de compromiso', 'Esclava', 'Bolsita']) : null,
@@ -190,8 +192,17 @@ function query(rows: Row[], params: URLSearchParams): Row[] {
   return out.slice(offset, offset + limit)
 }
 
-function recordSale(uid: string | null, p: Row): Response {
-  const err = (m: string) => json({ code: 'P0001', message: m }, 400)
+/** Mirrors sale_moment: the stored moment of a sale of `day` typed in at `recorded`; null = invalid date. */
+function saleMoment(day: unknown, recorded: string): string | null {
+  const dayOf = (iso: string) => new Date(new Date(iso).getTime() - 6 * 3600_000).toISOString().slice(0, 10)
+  if (day == null || day === dayOf(recorded)) return recorded
+  if (String(day) > dayOf(now()) || String(day) < '2020-01-01') return null
+  return new Date(`${day}T18:00:00.000Z`).toISOString() // noon in Managua
+}
+
+/** Mirrors record_sale without saving: the new sale row, or an error message. */
+function buildSale(uid: string | null, p: Row): Row | string {
+  const err = (m: string) => m
   if (!profileOf(uid)?.active) return err('not_authorized')
   const cat = db.categories.find((c) => c.id === p.p_category_id && c.active)
   if (!cat) return err('invalid_category')
@@ -213,8 +224,8 @@ function recordSale(uid: string | null, p: Row): Response {
   } else if (p.p_grams != null || p.p_metal_price_id != null) {
     return err('grams_only_for_gold_or_silver')
   }
-  const sale: Row = {
-    id: db.sales.length + 1,
+  if (p.p_amount == null || Number(p.p_amount) < 0) return err('invalid_amount')
+  return {
     created_at: now(),
     category_id: cat.id,
     material,
@@ -233,9 +244,42 @@ function recordSale(uid: string | null, p: Row): Response {
     voided: false,
     void_reason: null,
   }
-  db.sales.push(sale)
-  if (cat.tracks_stock) addMovement({ category_id: cat.id, material, delta: -(sale.quantity as number), reason: 'sale', user_id: uid, sale_id: sale.id })
-  return json(sale)
+}
+
+/** Mirrors record_ticket: all the items or none. */
+function recordTicket(uid: string | null, p: Row): Response {
+  const err = (m: string) => json({ code: 'P0001', message: m }, 400)
+  const items = p.p_items as Row[]
+  if (!Array.isArray(items) || items.length < 1 || items.length > 50) return err('invalid_items')
+  const at = now()
+  const soldAt = saleMoment(p.p_sold_on, at)
+  if (!soldAt) return err('invalid_date')
+  const ticket = crypto.randomUUID()
+  const built = items.map((i) =>
+    buildSale(uid, {
+      ...Object.fromEntries(Object.entries(i).map(([k, v]) => [`p_${k}`, v])),
+      p_currency: p.p_currency,
+      p_payment_method: p.p_payment_method,
+    }),
+  )
+  const problem = built.find((b) => typeof b === 'string')
+  if (problem) return err(problem as string)
+  const rows = (built as Row[]).map((b) => {
+    const sale: Row = { ...b, id: db.sales.length + 1, created_at: at, sold_at: soldAt, ticket_id: ticket }
+    db.sales.push(sale)
+    if (db.categories.find((c) => c.id === sale.category_id)?.tracks_stock) {
+      addMovement({ category_id: sale.category_id, material: sale.material, delta: -(sale.quantity as number), reason: 'sale', user_id: uid, sale_id: sale.id })
+    }
+    return sale
+  })
+  return json(rows)
+}
+
+function voidSale(uid: string | null, sale: Row, reason: unknown) {
+  Object.assign(sale, { voided: true, void_reason: reason || null, voided_by: uid, voided_at: now() })
+  db.sale_edit_requests.filter((r) => r.sale_id === sale.id && r.status === 'pending').forEach((r) => (r.status = 'cancelled'))
+  const cat = db.categories.find((c) => c.id === sale.category_id)
+  if (cat?.tracks_stock) addMovement({ category_id: sale.category_id, material: sale.material, delta: sale.quantity as number, reason: 'void', user_id: uid, sale_id: sale.id })
 }
 
 /** Mirrors request_sale_edit's checks and price snapshot; returns the request or an error message. */
@@ -261,7 +305,12 @@ function buildEdit(uid: string | null, p: Row): Row | string {
       if (p.p_currency === 'USD') suggested = rate ? Math.round((suggested / rate) * 100) / 100 : null
     }
   }
+  const soldDay = new Date(new Date(sale.sold_at as string).getTime() - 6 * 3600_000).toISOString().slice(0, 10)
+  const moved = p.p_sold_on != null && p.p_sold_on !== soldDay
+  const soldAt = moved ? saleMoment(p.p_sold_on, sale.created_at as string) : null
+  if (moved && !soldAt) return 'invalid_date'
   return {
+    sold_at: soldAt,
     id: db.sale_edit_requests.length + 1,
     created_at: now(),
     sale_id: sale.id,
@@ -301,7 +350,7 @@ function applyEdit(uid: string | null, r: Row) {
     if (delta) addMovement({ category_id: Number(c), material: m, delta, reason: 'edit', user_id: uid, sale_id: sale.id, note: r.reason })
   }
   for (const k of ['category_id', 'material', 'product_name', 'quantity', 'amount', 'currency', 'payment_method', 'metal_price_id', 'purity', 'grams', 'price_per_gram', 'exchange_rate', 'suggested_amount']) sale[k] = r[k]
-  Object.assign(sale, { edited_at: now(), edited_by: uid })
+  Object.assign(sale, { sold_at: r.sold_at ?? sale.sold_at, edited_at: now(), edited_by: uid })
 }
 
 async function handle(url: URL, init: RequestInit): Promise<Response> {
@@ -332,7 +381,7 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
   if (path === '/auth/v1/user') return json({ id: uid, aud: 'authenticated', role: 'authenticated' })
 
   // --- RPC ---
-  if (path === '/rest/v1/rpc/record_sale') return recordSale(uid, body)
+  if (path === '/rest/v1/rpc/record_ticket') return recordTicket(uid, body)
   if (path === '/rest/v1/rpc/request_password_help') {
     // Anyone, no session. Unknown/inactive users and the developer are ignored silently.
     const p = db.profiles.find((x) => x.username === String(body.p_username ?? '').trim().toLowerCase() && x.active && x.role !== 'developer')
@@ -363,13 +412,20 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
     const fn = path.slice('/rest/v1/rpc/'.length)
     if (fn === 'sales_summary') {
       const groups = new Map<string, Row>()
+      const counted = new Set<string>() // ticket|currency already counted
       for (const s of db.sales) {
-        if (s.voided || String(s.created_at) < body.p_from || String(s.created_at) >= body.p_to) continue
+        if (s.voided || String(s.sold_at) < body.p_from || String(s.sold_at) >= body.p_to) continue
         const cat = db.categories.find((c) => c.id === s.category_id)!
         const k = [s.category_id, s.material, s.payment_method, s.currency].join('|')
-        const g = groups.get(k) ?? { category_id: cat.id, category_name: cat.name, sort_order: cat.sort_order, material: s.material, payment_method: s.payment_method, currency: s.currency, sales_count: 0, items: 0, grams: null, total: 0 }
+        const g = groups.get(k) ?? { category_id: cat.id, category_name: cat.name, sort_order: cat.sort_order, material: s.material, payment_method: s.payment_method, currency: s.currency, sales_count: 0, items: 0, grams: null, total: 0, tickets: 0, gift_items: 0 }
         g.sales_count = (g.sales_count as number) + 1
         g.items = (g.items as number) + (s.quantity as number)
+        const ticketKey = `${s.ticket_id}|${s.currency}`
+        if (s.amount === 0) g.gift_items = (g.gift_items as number) + (s.quantity as number)
+        else if (!counted.has(ticketKey)) {
+          counted.add(ticketKey)
+          g.tickets = (g.tickets as number) + 1
+        }
         if (s.grams != null) g.grams = ((g.grams as number) ?? 0) + (s.grams as number)
         g.total = Math.round(((g.total as number) + (s.amount as number)) * 100) / 100
         groups.set(k, g)
@@ -380,11 +436,14 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
       const sale = db.sales.find((x) => x.id === body.p_sale_id)
       if (!sale) return err('sale_not_found')
       if (sale.voided) return err('already_voided')
-      Object.assign(sale, { voided: true, void_reason: body.p_reason || null, voided_by: uid, voided_at: now() })
-      db.sale_edit_requests.filter((r) => r.sale_id === sale.id && r.status === 'pending').forEach((r) => (r.status = 'cancelled'))
-      const cat = db.categories.find((c) => c.id === sale.category_id)
-      if (cat?.tracks_stock) addMovement({ category_id: sale.category_id, material: sale.material, delta: sale.quantity as number, reason: 'void', user_id: uid, sale_id: sale.id })
+      voidSale(uid, sale, body.p_reason)
       return json(sale)
+    }
+    if (fn === 'void_ticket') {
+      const open = db.sales.filter((x) => x.ticket_id === body.p_ticket_id && !x.voided)
+      if (!open.length) return err('sale_not_found_or_already_voided')
+      open.forEach((x) => voidSale(uid, x, body.p_reason))
+      return json(open.length)
     }
     if (fn === 'review_sale_edit') {
       const r = db.sale_edit_requests.find((x) => x.id === body.p_request_id)

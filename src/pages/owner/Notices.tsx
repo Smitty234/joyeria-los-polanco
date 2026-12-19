@@ -14,7 +14,8 @@ import {
   type PasswordRequest,
   type PendingEdit,
 } from '../../lib/api'
-import { formatDateTime, formatMoney } from '../../lib/format'
+import { formatDate, formatDateTime } from '../../lib/format'
+import { formatPrice } from '../../lib/tickets'
 
 const gramsFormat = new Intl.NumberFormat('es-NI', { maximumFractionDigits: 2 })
 
@@ -197,12 +198,13 @@ function EditCard({
   const metal = (m: PendingEdit['material'], purity: string | null) => `${es.material[m]}${purity ? ` ${purity}` : ''}`
   const grams = (g: number | null) => (g == null ? '—' : `${gramsFormat.format(g)} g`)
   const rows: [string, string, string][] = [
+    [f.date, formatDate(s.sold_at), formatDate(r.sold_at ?? s.sold_at)],
     [f.category, s.categories?.name ?? '', r.category?.name ?? ''],
     [f.material, metal(s.material, s.purity), metal(r.material, r.purity)],
     [f.grams, grams(s.grams), grams(r.grams)],
     [f.quantity, String(s.quantity), String(r.quantity)],
     [f.product, s.product_name || '—', r.product_name || '—'],
-    [f.amount, formatMoney(s.amount, s.currency), formatMoney(r.amount, r.currency)],
+    [f.amount, formatPrice(s.amount, s.currency), formatPrice(r.amount, r.currency)],
     [f.payment, es.payment[s.payment_method], es.payment[r.payment_method]],
   ]
   const changed = rows.filter(([, a, b]) => a !== b)
@@ -215,7 +217,7 @@ function EditCard({
           ✏️ {t(es.notices.requestedBy, { name: r.requester?.full_name || r.requester?.username || '' })}
         </div>
         <div className="text-sm text-stone-500">
-          {t(es.notices.saleOf, { date: formatDateTime(s.created_at) })} · {formatDateTime(r.created_at)}
+          {t(es.notices.saleOf, { date: formatDate(s.sold_at) })} · {formatDateTime(r.created_at)}
         </div>
       </div>
       {r.reason && (

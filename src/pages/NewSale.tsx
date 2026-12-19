@@ -4,21 +4,20 @@ import { EditSaleDialog } from '../components/EditSaleDialog'
 import { SaleForm } from '../components/SaleForm'
 import { Toast } from '../components/Toast'
 import { useToast } from '../components/useToast'
-import { es, type Currency } from '../i18n/es'
+import { es, t } from '../i18n/es'
 import {
   fetchEditStates,
   fetchSalesBySeller,
   loadSaleRefs,
-  recordSale,
+  recordTicket,
   type EditState,
   type Sale,
   type SaleRefs,
 } from '../lib/api'
-import { formatMoney, formatTime } from '../lib/format'
-import { managuaDayRange } from '../lib/periods'
+import { formatDate, formatMoney, formatTime } from '../lib/format'
+import { fromDateInput, managuaDayRange } from '../lib/periods'
+import { describeMaterial, formatPrice, groupTickets, isGift, isPastDate, totalsOf } from '../lib/tickets'
 import { isManager } from '../lib/types'
-
-const CURRENCIES: Currency[] = ['NIO', 'USD']
 
 interface MySales {
   sales: Sale[]
@@ -68,9 +67,11 @@ export default function NewSale() {
           refs={refs}
           submitLabel={es.sale.submit}
           submittingLabel={es.sale.submitting}
-          onSave={async (sale) => {
-            await recordSale(sale)
-            show(`${es.sale.recorded}: ${formatMoney(sale.amount, sale.currency)}`)
+          onSave={async (items, ticket) => {
+            await recordTicket(items, ticket)
+            const total = items.reduce((a, i) => a + i.amount, 0)
+            const day = ticket.soldOn ? fromDateInput(ticket.soldOn) : null
+            show(`${es.sale.recorded}: ${formatPrice(total, ticket.currency)}${day ? ` · ${formatDate(day)}` : ''}`)
             window.scrollTo({ top: 0, behavior: 'smooth' })
             setMySales(await fetchMySales())
           }}
@@ -98,22 +99,18 @@ export default function NewSale() {
 
 function MySalesToday({ data, onEdit }: { data: MySales | null; onEdit: (s: Sale) => void }) {
   const sales = data?.sales
-  const valid = (sales ?? []).filter((s) => !s.voided)
-  const totals = CURRENCIES.map((c) => ({
-    currency: c,
-    total: valid.filter((s) => s.currency === c).reduce((a, s) => a + s.amount, 0),
-    count: valid.filter((s) => s.currency === c).length,
-  })).filter((t) => t.count > 0)
+  // Sales typed in today with a past date are listed (to check or correct them) but don't count for today.
+  const totals = totalsOf((sales ?? []).filter((s) => !isPastDate(s)))
 
   return (
     <aside className="space-y-3 lg:sticky lg:top-4 lg:self-start">
       <h2 className="text-lg font-semibold">{es.sale.myToday}</h2>
       {totals.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {totals.map((t) => (
-            <div key={t.currency} className="rounded-lg bg-stone-900 px-3 py-2 text-gold-200">
-              <span className="text-lg font-semibold tabular-nums">{formatMoney(t.total, t.currency)}</span>
-              <span className="ml-2 text-xs text-stone-400">({t.count})</span>
+          {totals.map((x) => (
+            <div key={x.currency} className="rounded-lg bg-stone-900 px-3 py-2 text-gold-200">
+              <span className="text-lg font-semibold tabular-nums">{formatMoney(x.total, x.currency)}</span>
+              <span className="ml-2 text-xs text-stone-400">({x.count})</span>
             </div>
           ))}
         </div>
@@ -124,48 +121,66 @@ function MySalesToday({ data, onEdit }: { data: MySales | null; onEdit: (s: Sale
         <p className="text-stone-500">{es.sale.noneToday}</p>
       ) : (
         <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white">
-          {sales.map((s) => {
-            const edit = data?.edits.get(s.id)
-            return (
-              <li key={s.id} className={`px-4 py-3 ${s.voided ? 'opacity-50' : ''}`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className={`font-medium ${s.voided ? 'line-through' : ''}`}>
-                      {s.categories?.name}
-                      {s.quantity > 1 && <span className="text-stone-500"> × {s.quantity}</span>}
-                    </div>
-                    <div className="truncate text-sm text-stone-500">
-                      {formatTime(s.created_at)} · {es.material[s.material]}
-                      {s.purity ? ` ${s.purity}` : ''}
-                      {s.grams ? ` · ${s.grams} g` : ''}
-                      {s.product_name ? ` · ${s.product_name}` : ''}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="font-semibold tabular-nums">{formatMoney(s.amount, s.currency)}</div>
-                    <div className="text-xs text-stone-500">{s.voided ? es.sale.voided : es.payment[s.payment_method]}</div>
-                  </div>
+          {groupTickets(sales).map((items) => (
+            <li key={items[0].ticket_id}>
+              {items.length > 1 && (
+                <div className="flex justify-between gap-3 bg-stone-50 px-4 py-1.5 text-xs font-semibold text-stone-600">
+                  <span>{t(es.sale.ticketOf, { n: items.length })}</span>
+                  <span className="tabular-nums">
+                    {totalsOf(items)
+                      .map((x) => formatMoney(x.total, x.currency))
+                      .join(' + ')}
+                  </span>
                 </div>
-                {!s.voided && (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    <EditTag sale={s} edit={edit} />
-                    {edit?.status !== 'pending' && (
-                      <button
-                        type="button"
-                        onClick={() => onEdit(s)}
-                        className="ml-auto rounded-md px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100"
-                      >
-                        {es.sale.edit}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </li>
-            )
-          })}
+              )}
+              {items.map((s) => (
+                <MySaleLine key={s.id} sale={s} edit={data?.edits.get(s.id)} onEdit={onEdit} />
+              ))}
+            </li>
+          ))}
         </ul>
       )}
     </aside>
+  )
+}
+
+function MySaleLine({ sale: s, edit, onEdit }: { sale: Sale; edit: EditState | undefined; onEdit: (s: Sale) => void }) {
+  return (
+    <div className={`px-4 py-3 ${s.voided ? 'opacity-50' : ''}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className={`font-medium ${s.voided ? 'line-through' : ''}`}>
+            {s.categories?.name}
+            {s.quantity > 1 && <span className="text-stone-500"> × {s.quantity}</span>}
+          </div>
+          <div className="truncate text-sm text-stone-500">
+            {formatTime(s.created_at)} · {describeMaterial(s)}
+            {s.product_name ? ` · ${s.product_name}` : ''}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="font-semibold tabular-nums">{formatPrice(s.amount, s.currency)}</div>
+          <div className="text-xs text-stone-500">{s.voided ? es.sale.voided : isGift(s) ? '🎁' : es.payment[s.payment_method]}</div>
+        </div>
+      </div>
+      {isPastDate(s) && (
+        <div className="mt-1 text-xs font-semibold text-amber-900">📅 {t(es.sale.pastTag, { date: formatDate(s.sold_at) })}</div>
+      )}
+      {!s.voided && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <EditTag sale={s} edit={edit} />
+          {edit?.status !== 'pending' && (
+            <button
+              type="button"
+              onClick={() => onEdit(s)}
+              className="ml-auto rounded-md px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100"
+            >
+              {es.sale.edit}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 

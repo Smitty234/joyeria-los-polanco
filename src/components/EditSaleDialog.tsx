@@ -59,7 +59,7 @@ export function EditSaleDialog({
                 />
               </label>
             }
-            onSave={async (values) => onDone(await requestSaleEdit(sale.id, values, reason))}
+            onSave={async ([item], ticket) => onDone(await requestSaleEdit(sale.id, item, ticket, reason))}
           />
         </div>
       )}

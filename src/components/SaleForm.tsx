@@ -1,8 +1,10 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { es, type Currency, type Material, type PaymentMethod } from '../i18n/es'
-import { SaleError, type Category, type NewSale, type Sale, type SaleRefs } from '../lib/api'
+import { es, t, type Currency, type Material, type PaymentMethod } from '../i18n/es'
+import { SaleError, type Category, type Sale, type SaleItem, type SaleRefs, type SaleTicket } from '../lib/api'
 import { formatMoney } from '../lib/format'
-import { applyPercent, parseDecimal, PRICE_ADJUST_PERCENTS, suggestedAmount } from '../lib/pricing'
+import { FIRST_SALE_DAY, formatLongDay, fromDateInput, toDateInput } from '../lib/periods'
+import { applyPercent, parseDecimal, PRICE_ADJUST_PERCENTS, round2, suggestedAmount } from '../lib/pricing'
+import { describeMaterial, formatPrice } from '../lib/tickets'
 
 const MATERIALS: Material[] = ['gold', 'silver', 'other']
 const CURRENCIES: Currency[] = ['NIO', 'USD']
@@ -11,9 +13,17 @@ const isMetal = (m: Material | null): m is 'gold' | 'silver' => m === 'gold' || 
 
 type ValidationKey = keyof typeof es.saleValidation
 
+/** An item already added to the sale, with what the list needs to show it. */
+interface CartItem extends SaleItem {
+  key: number
+  label: string
+  detail: string
+}
+
 /**
- * The sale fields: category → material → purity + grams → suggested price + % chips →
- * quantity, name, payment. Used by "Nueva venta" (empty) and "Corregir venta" (`initial`).
+ * The sale fields: date, then the item (category → material → purity + grams → suggested
+ * price + % chips or gift → quantity, name), then payment. "Nueva venta" can add more items
+ * to the same sale; "Corregir venta" (`initial`) edits one item.
  * `onSave` gets the checked values; if it throws a SaleError the message is shown here.
  */
 export function SaleForm({
@@ -30,15 +40,25 @@ export function SaleForm({
   submittingLabel: string
   /** Shown above the submit button (e.g. the reason for a correction). */
   extra?: ReactNode
-  onSave: (sale: NewSale) => Promise<void>
+  onSave: (items: SaleItem[], ticket: SaleTicket) => Promise<void>
 }) {
+  // --- The whole sale ---
+  /** null = today, so a form left open past midnight still saves with the right day. */
+  const [soldOn, setSoldOn] = useState<string | null>(initial ? toDateInput(new Date(initial.sold_at)) : null)
+  const [today, setToday] = useState(() => toDateInput(new Date()))
+  const [cart, setCart] = useState<CartItem[]>([])
+  const [nextKey, setNextKey] = useState(1)
+  // --- The item being typed ---
   const [categoryId, setCategoryId] = useState<number | null>(initial?.category_id ?? null)
   const [material, setMaterial] = useState<Material | null>(initial?.material ?? null)
   const [metalPriceId, setMetalPriceId] = useState<number | null>(initial?.metal_price_id ?? null)
   const [gramsText, setGramsText] = useState(initial?.grams != null ? String(initial.grams) : '')
   const [currency, setCurrency] = useState<Currency>(initial?.currency ?? 'NIO')
   const [percent, setPercent] = useState<number | null>(null)
-  const [manualAmount, setManualAmount] = useState<string | null>(initial ? initial.amount.toFixed(2) : null)
+  const [manualAmount, setManualAmount] = useState<string | null>(
+    initial && initial.amount > 0 ? initial.amount.toFixed(2) : null,
+  )
+  const [gift, setGift] = useState(initial?.amount === 0)
   const [quantity, setQuantity] = useState(initial?.quantity ?? 1)
   const [productName, setProductName] = useState(initial?.product_name ?? '')
   const [payment, setPayment] = useState<PaymentMethod | null>(initial?.payment_method ?? null)
@@ -54,7 +74,13 @@ export function SaleForm({
   const suggested =
     isMetal(material) && metalPrice && grams ? suggestedAmount(grams, metalPrice.price_per_gram, currency, refs.rate) : null
   const amountText = manualAmount ?? (suggested != null ? applyPercent(suggested, percent ?? 0).toFixed(2) : '')
-  const amount = parseDecimal(amountText)
+  const amount = gift ? 0 : parseDecimal(amountText)
+  const cartTotal = round2(cart.reduce((a, i) => a + i.amount, 0))
+  const total = round2(cartTotal + (category ? (amount ?? 0) : 0))
+  const itemReady = !!category && !!material
+  // Nothing to charge: no need to ask how it was paid.
+  const onlyGifts = (cart.length > 0 || itemReady) && cartTotal === 0 && (!itemReady || gift)
+  const soldDate = soldOn === null ? null : fromDateInput(soldOn)
 
   // --- Handlers ---------------------------------------------------------------
   function chooseCategory(c: Category) {
@@ -79,28 +105,70 @@ export function SaleForm({
     }
   }
 
-  function resetForm() {
+  function resetItem() {
     setCategoryId(null)
     setMaterial(null)
     setMetalPriceId(null)
     setGramsText('')
     setPercent(null)
     setManualAmount(null)
+    setGift(false)
     setQuantity(1)
     setProductName('')
-    setPayment(null)
     setInvalid(null)
   }
 
-  function validate(): ValidationKey | null {
+  function validateItem(): ValidationKey | null {
     if (!category) return 'category'
     if (!material) return 'material'
     if (isMetal(material)) {
       if (!metalPrice) return 'purity'
       if (!grams || grams <= 0) return 'grams'
     }
-    if (!amount || amount <= 0) return 'price'
-    if (!payment) return 'payment'
+    if (!gift && (!amount || amount <= 0)) return 'price'
+    return null
+  }
+
+  /** The item being typed. Only call it after validateItem() found no problem. */
+  function currentItem(): SaleItem {
+    return {
+      categoryId: category!.id,
+      material: material!,
+      amount: amount!,
+      quantity,
+      productName,
+      metalPriceId: isMetal(material) ? metalPriceId : null,
+      grams: isMetal(material) ? grams : null,
+    }
+  }
+
+  function addToCart() {
+    const problem = validateItem()
+    setInvalid(problem)
+    if (problem) return
+    const item = currentItem()
+    setCart([
+      ...cart,
+      {
+        ...item,
+        key: nextKey,
+        label: category!.name + (item.quantity > 1 ? ` × ${item.quantity}` : ''),
+        detail: [describeMaterial({ ...item, purity: metalPrice?.purity ?? null }), item.productName.trim()].filter(Boolean).join(' · '),
+      },
+    ])
+    setNextKey(nextKey + 1)
+    resetItem()
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function validate(): ValidationKey | null {
+    if (soldOn !== null && (!soldDate || soldOn > toDateInput(new Date()) || soldOn < FIRST_SALE_DAY)) return 'date'
+    // With items already added, an untouched item form is simply ignored.
+    if (category || !cart.length) {
+      const problem = validateItem()
+      if (problem) return problem
+    }
+    if (!payment && !onlyGifts) return 'payment'
     return null
   }
 
@@ -109,22 +177,21 @@ export function SaleForm({
     const problem = validate()
     setInvalid(problem)
     setSaveError(null)
-    if (problem || !category || !material || !payment || !amount) return
+    if (problem) return
 
     setSubmitting(true)
     try {
-      await onSave({
-        categoryId: category.id,
-        material,
-        amount,
+      await onSave(category ? [...cart, currentItem()] : cart, {
         currency,
-        paymentMethod: payment,
-        quantity,
-        productName,
-        metalPriceId: isMetal(material) ? metalPriceId : null,
-        grams: isMetal(material) ? grams : null,
+        paymentMethod: payment ?? 'cash',
+        soldOn,
       })
-      if (!initial) resetForm()
+      if (!initial) {
+        resetItem()
+        setCart([])
+        setPayment(null)
+        setSoldOn(null) // the next sale starts on today again
+      }
     } catch (err) {
       setSaveError(es.saleError[err instanceof SaleError ? err.key : 'unknown'])
     } finally {
@@ -134,6 +201,83 @@ export function SaleForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-6" noValidate>
+        <Field label={es.sale.date} htmlFor="sold-on" error={invalid === 'date'}>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              id="sold-on"
+              type="date"
+              value={soldOn ?? today}
+              min={FIRST_SALE_DAY}
+              max={today}
+              onFocus={() => setToday(toDateInput(new Date()))}
+              onChange={(e) => {
+                const now = toDateInput(new Date())
+                setSoldOn(e.target.value === now && !initial ? null : e.target.value)
+                setInvalid(null)
+              }}
+              className="rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-lg outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-400/40"
+            />
+            {!initial &&
+              (soldOn === null ? (
+                <span className="font-medium text-stone-500">{es.sale.dateToday}</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSoldOn(null)
+                    setInvalid(null)
+                  }}
+                  className="rounded-lg border border-stone-900 px-4 py-2 text-sm font-medium"
+                >
+                  {es.sale.backToToday}
+                </button>
+              ))}
+          </div>
+          {!initial && soldDate && (
+            <p role="status" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+              📅 {t(es.sale.datePast, { date: formatLongDay(soldDate) })}
+            </p>
+          )}
+        </Field>
+
+        {cart.length > 0 && (
+          <section className="rounded-xl border-2 border-gold-400 bg-white">
+            <h2 className="border-b border-stone-100 px-4 py-3 font-semibold">
+              {es.sale.cart} ({cart.length})
+            </h2>
+            <ul className="divide-y divide-stone-100">
+              {cart.map((i) => (
+                <li key={i.key} className="flex items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{i.label}</div>
+                    <div className="truncate text-sm text-stone-500">{i.detail}</div>
+                  </div>
+                  <div className="shrink-0 font-semibold tabular-nums">{formatPrice(i.amount, currency)}</div>
+                  <button
+                    type="button"
+                    aria-label={`${es.sale.removeItem}: ${i.label}`}
+                    onClick={() => setCart(cart.filter((x) => x.key !== i.key))}
+                    className="shrink-0 rounded-md px-2 py-1 text-sm font-medium text-red-700 hover:bg-red-50"
+                  >
+                    {es.sale.removeItem}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {cart.length > 0 && (
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">{es.sale.nextItem}</h2>
+            {category && (
+              <button type="button" onClick={resetItem} className="rounded-md px-2 py-1 text-sm font-medium text-red-700 hover:bg-red-50">
+                {es.sale.discardItem}
+              </button>
+            )}
+          </div>
+        )}
+
         <Field label={es.sale.category} error={invalid === 'category'}>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {refs.categories.map((c) => (
@@ -190,17 +334,48 @@ export function SaleForm({
 
         {category && material && (
           <>
-            <Field label={es.sale.currency}>
-              <div className="grid max-w-xs grid-cols-2 gap-2">
-                {CURRENCIES.map((c) => (
-                  <Choice key={c} selected={currency === c} onClick={() => setCurrency(c)}>
-                    {c === 'NIO' ? 'C$' : 'US$'}
-                  </Choice>
-                ))}
-              </div>
-            </Field>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={gift}
+              onClick={() => {
+                setGift(!gift)
+                setInvalid(null)
+              }}
+              className={`flex w-full items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none ${
+                gift ? 'border-gold-500 bg-gold-200/40' : 'border-stone-200 bg-white hover:border-gold-400'
+              }`}
+            >
+              <span aria-hidden className="text-2xl">
+                🎁
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">{es.sale.gift}</span>
+                <span className="block text-sm text-stone-500">{es.sale.giftHint}</span>
+              </span>
+              <span aria-hidden className={`flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition ${gift ? 'bg-gold-500' : 'bg-stone-300'}`}>
+                <span className={`size-5 rounded-full bg-white shadow transition ${gift ? 'translate-x-5' : ''}`} />
+              </span>
+            </button>
 
-            {isMetal(material) && metalPrice && grams ? (
+            {!gift &&
+              (cart.length > 0 ? (
+                <p className="text-sm text-stone-500">
+                  {es.sale.currency}: <strong>{es.currencyName[currency]}</strong>. {es.sale.currencyLocked}
+                </p>
+              ) : (
+                <Field label={es.sale.currency}>
+                  <div className="grid max-w-xs grid-cols-2 gap-2">
+                    {CURRENCIES.map((c) => (
+                      <Choice key={c} selected={currency === c} onClick={() => setCurrency(c)}>
+                        {c === 'NIO' ? 'C$' : 'US$'}
+                      </Choice>
+                    ))}
+                  </div>
+                </Field>
+              ))}
+
+            {!gift && isMetal(material) && metalPrice && grams ? (
               suggested != null ? (
                 <div className="rounded-xl border border-gold-300 bg-gold-200/30 px-4 py-3">
                   <div className="text-sm text-stone-600">{es.sale.suggested}</div>
@@ -217,7 +392,7 @@ export function SaleForm({
               )
             ) : null}
 
-            <Field label={es.sale.price} htmlFor="amount" error={invalid === 'price'}>
+            {!gift && <Field label={es.sale.price} htmlFor="amount" error={invalid === 'price'}>
               <div className="flex items-center gap-2">
                 <span className="text-xl text-stone-500">{currency === 'NIO' ? 'C$' : 'US$'}</span>
                 <input
@@ -263,7 +438,7 @@ export function SaleForm({
                   </div>
                 </div>
               )}
-            </Field>
+            </Field>}
 
             <Field label={es.sale.quantity}>
               <div className="flex items-center gap-3">
@@ -289,24 +464,43 @@ export function SaleForm({
               />
             </Field>
 
-            <Field label={es.sale.payment} error={invalid === 'payment'}>
-              <div className="grid grid-cols-2 gap-2">
-                {PAYMENTS.map((p) => (
-                  <Choice
-                    key={p}
-                    selected={payment === p}
-                    onClick={() => {
-                      setPayment(p)
-                      setInvalid(null)
-                    }}
-                    tall
-                  >
-                    {es.payment[p]}
-                  </Choice>
-                ))}
-              </div>
-            </Field>
+            {!initial && (
+              <button
+                type="button"
+                onClick={addToCart}
+                className="w-full rounded-xl border-2 border-dashed border-stone-400 px-4 py-3 text-lg font-semibold text-stone-700 transition hover:border-gold-500 hover:text-stone-900"
+              >
+                {es.sale.addItem}
+              </button>
+            )}
           </>
+        )}
+
+        {(itemReady || cart.length > 0) && !onlyGifts && (
+          <Field label={es.sale.payment} error={invalid === 'payment'}>
+            <div className="grid grid-cols-2 gap-2">
+              {PAYMENTS.map((p) => (
+                <Choice
+                  key={p}
+                  selected={payment === p}
+                  onClick={() => {
+                    setPayment(p)
+                    setInvalid(null)
+                  }}
+                  tall
+                >
+                  {es.payment[p]}
+                </Choice>
+              ))}
+            </div>
+          </Field>
+        )}
+
+        {cart.length > 0 && (
+          <div className="flex items-baseline justify-between rounded-xl bg-stone-900 px-4 py-3 text-gold-200">
+            <span>{es.sale.itemsTotal}</span>
+            <span className="text-2xl font-semibold tabular-nums">{formatMoney(total, currency)}</span>
+          </div>
         )}
 
         {extra}
@@ -333,8 +527,6 @@ export function SaleForm({
     </form>
   )
 }
-
-// --- Pieces -------------------------------------------------------------------------
 
 // --- Pieces -------------------------------------------------------------------------
 

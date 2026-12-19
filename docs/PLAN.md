@@ -34,15 +34,18 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 - `stock`: `category_id`, `material`, `qty`. One row per category × material; a missing row means 0. A trigger keeps it in sync from the movements.
 - `inventory_movements`: `id`, `created_at`, `category_id`, `material`, `delta`, `reason` ('sale' | 'restock' | 'adjustment' | 'void' | 'edit'), `sale_id`, `user_id`, `note`. This is the audit trail.
 - `sale_edit_requests` (0005): a corrected copy of a sale's fields, `reason`, `status` ('pending' | 'approved' | 'rejected' | 'cancelled'), reviewer and note, and `previous` (the sale before an approved edit). One pending request per sale. `sales` gains `edited_at`, `edited_by`.
+- 0007: `sales.sold_at` is the day the sale belongs to (summaries and lists use it; `created_at` is when it was typed in; a past-date sale gets noon Managua), `sales.ticket_id` groups items bought together (one row per item), and an item with `amount` 0 is a gift. `sale_edit_requests.sold_at` holds a corrected date.
 - `password_requests` (0005): "forgot password" notices from the login page: `user_id`, `status` ('pending' | 'done' | 'dismissed'). One pending per user.
 
 **RPC functions (security definer, atomic):**
 - `record_sale(category_id, material, amount, currency, payment_method, quantity, product_name, metal_price_id, grams)`: checks that the category offers the material. For gold/silver it requires grams and a matching purity, and computes the suggested amount on the server from the current price. It inserts the sale and, if the category tracks stock, its −qty movement, together. Stock may go negative, which shows as a warning in the UI because the starting counts may be imperfect.
+- `record_ticket(items, currency, payment_method, sold_on)`: what the app uses since 0007. Records 1–50 items as one sale, all or none, each through `record_sale`; `sold_on` null = today, never in the future.
+- `void_ticket(ticket_id, reason)`: owner only. Voids every item of a sale that isn't voided yet.
 - `void_sale(id, reason)`: owner only. Marks the sale as voided and reverses its stock movement, if there was one.
 - `adjust_stock(category_id, material, delta, reason, note)`: owner only. Used for restocks ("upon buying") and corrections.
 - `request_sale_edit(sale_id, …same fields as record_sale…, reason)`: staff may correct only their own sales and the request waits for approval; for the owner or developer it applies at once. `review_sale_edit(id, approve, note)` (owner/developer) approves or rejects; approving moves only the stock difference. `void_sale` reverses whatever stock the sale holds after edits.
 - `request_password_help(username)`: callable without a session; answers the same for any username. `dismiss_password_request(id)` and `pending_notices()` serve the "Avisos" screen.
-- `sales_summary(from, to)`: owner only. Returns totals grouped by category × material × payment method × currency (count, quantity, grams, sum).
+- `sales_summary(from, to)`: owner only. Returns totals grouped by category × material × payment method × currency (items, quantity, grams, sum), plus `tickets` (sales with something paid, counted once per currency) and `gift_items`.
 
 **Row-Level Security:**
 - Employees can read categories, metal prices and the exchange rate, record sales through the RPC, and read **their own** sales.
@@ -55,11 +58,13 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 ## Screens (Spanish UI, strings centralized in `src/i18n/es.ts`)
 - **Iniciar sesión** (log in): username and password.
 - **Nueva venta** (employee and owner, home screen for employees):
+  0. "Fecha de la venta": today by default, and again after each sale; a past date shows a notice.
   1. Big touch-friendly category tiles.
   2. **Oro / Plata / Otro** buttons, showing only the materials the category offers.
   3. For Oro/Plata: purity buttons (10K / 14K / 18K, or 925) and "Gramos". The screen shows "Precio sugerido" (grams × price per gram, converted with the exchange rate when US$ is selected).
   4. Price field, pre-filled with the suggestion and still editable, with chips **−20 −15 −10 −5 +5 +10 +15 +20 %** of the suggested price.
   5. Optional "Nombre del producto (opcional)", quantity stepper, C$/USD toggle, **Efectivo / Tarjeta**, then "Registrar venta".
+  6. "Es un regalo" hides the price (amount 0, stock still goes down). "+ Agregar otro artículo" puts the item in the list "Artículos de esta venta" and clears the form for the next one; all items share date, currency and payment.
 
   If the owner hasn't set the price for a purity yet (or the exchange rate for a US$ sale), the screen says so and the price is typed by hand. A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
 - **Ventas** (owner dashboard):
@@ -68,7 +73,7 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
   - Summary cards per currency: total, number of sales, cash vs card.
   - Table of categories × Efectivo/Tarjeta, with totals per currency and a breakdown by material (Oro / Plata / Otro, with grams sold).
   - Bar chart by category and pie chart of cash vs card.
-  - Sales list with a seller filter, an "Anular" (void) action and a CSV export. It shows grams, purity, and suggested vs charged price.
+  - Sales list with a seller filter and its total, grouped by day (with each day's total) outside the Día view, items of one sale shown together, an "Anular" (void) action and a CSV export. It shows grams, purity, and suggested vs charged price.
 - **Inventario** (owner dashboard): stock per category, split into Oro / Plata / Otro, with a low/negative warning and totals. "Agregar stock" (restock when the owner buys pieces) and "Ajustar" dialogs both ask for category + material. Movement history.
 - **Administración** (owner):
   - **Precios del oro y la plata**: price per gram in C$ for each purity (add a purity, deactivate one), and the exchange rate C$ per US$. Each shows when it was last updated.

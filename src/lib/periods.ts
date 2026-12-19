@@ -80,6 +80,14 @@ export function periodLabel(kind: PeriodKind, anchor: Date): string {
   }
 }
 
+/** First day a sale can be registered for (mirrors sale_moment in the database). */
+export const FIRST_SALE_DAY = '2020-01-01'
+
+/** "lunes, 14 de diciembre de 2026". */
+export function formatLongDay(date: Date): string {
+  return fullDate.format(date)
+}
+
 /** "YYYY-MM-DD" of the Managua date, for <input type="date">. */
 export function toDateInput(date: Date): string {
   return new Date(date.getTime() - OFFSET_MS).toISOString().slice(0, 10)

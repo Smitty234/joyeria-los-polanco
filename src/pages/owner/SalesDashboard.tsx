@@ -9,13 +9,15 @@ import {
   fetchSales,
   fetchSalesSummary,
   voidSale,
+  voidTicket,
   type OwnerSale,
   type SummaryRow,
   type UserRow,
 } from '../../lib/api'
 import { downloadCsv } from '../../lib/csv'
-import { formatDateTime, formatMoney, formatTime, formatTime24 } from '../../lib/format'
+import { formatDate, formatDateTime, formatMoney, formatTime, formatTime24 } from '../../lib/format'
 import {
+  formatLongDay,
   fromDateInput,
   isCurrentPeriod,
   periodLabel,
@@ -25,6 +27,16 @@ import {
   toDateInput,
   type PeriodKind,
 } from '../../lib/periods'
+import {
+  describeMaterial,
+  formatPrice,
+  groupTickets,
+  isGift,
+  isPastDate,
+  piecesCount,
+  salesCount,
+  totalsOf,
+} from '../../lib/tickets'
 
 const CURRENCIES: Currency[] = ['NIO', 'USD']
 const MATERIALS: Material[] = ['gold', 'silver', 'other']
@@ -38,20 +50,21 @@ const gramsFormat = new Intl.NumberFormat('es-NI', { maximumFractionDigits: 2 })
 
 interface Totals {
   total: number
+  /** Sales with something paid (a sale with several items counts once). */
   count: number
   items: number
+  gifts: number
   grams: number
   byPayment: Record<PaymentMethod, number>
 }
 
-const salesCount = (n: number) => (n === 1 ? es.dashboard.oneSale : t(es.dashboard.salesCount, { n }))
-
-const emptyTotals = (): Totals => ({ total: 0, count: 0, items: 0, grams: 0, byPayment: { cash: 0, card: 0 } })
+const emptyTotals = (): Totals => ({ total: 0, count: 0, items: 0, gifts: 0, grams: 0, byPayment: { cash: 0, card: 0 } })
 
 function add(t: Totals, r: SummaryRow) {
   t.total += r.total
-  t.count += r.sales_count
+  t.count += r.tickets
   t.items += r.items
+  t.gifts += r.gift_items
   t.grams += r.grams
   t.byPayment[r.payment_method] += r.total
 }
@@ -164,6 +177,7 @@ export default function SalesDashboard() {
       {voiding && (
         <VoidDialog
           sale={voiding}
+          ticketItems={(sales.value ?? []).filter((s) => s.ticket_id === voiding.ticket_id && !s.voided).length}
           onClose={() => setVoiding(null)}
           onDone={() => {
             setVoiding(null)
@@ -301,7 +315,7 @@ function PeriodPicker({
 
 function PeriodSummary({ rows }: { rows: SummaryRow[] }) {
   const totals = totalsByCurrency(rows)
-  const present = CURRENCIES.filter((c) => totals[c].count > 0)
+  const present = CURRENCIES.filter((c) => totals[c].items > 0)
   const [picked, setPicked] = useState<Currency>('NIO')
   const currency = present.includes(picked) ? picked : (present[0] ?? 'NIO')
 
@@ -360,7 +374,7 @@ function PeriodSummary({ rows }: { rows: SummaryRow[] }) {
               key: c.name,
               label: c.name,
               totals: c.totals,
-              detail: MATERIALS.filter((m) => c.byMaterial[m].count > 0)
+              detail: MATERIALS.filter((m) => c.byMaterial[m].items > 0)
                 .map((m) => `${es.material[m]} ${formatMoney(c.byMaterial[m].total, currency)}`)
                 .join(' · '),
             }))}
@@ -369,7 +383,7 @@ function PeriodSummary({ rows }: { rows: SummaryRow[] }) {
         <Card title={es.dashboard.byMaterial}>
           <MeterList
             currency={currency}
-            rows={MATERIALS.filter((m) => byMaterial[m].count > 0).map((m) => ({
+            rows={MATERIALS.filter((m) => byMaterial[m].items > 0).map((m) => ({
               key: m,
               label: es.material[m],
               totals: byMaterial[m],
@@ -398,7 +412,8 @@ function CurrencyCard({ currency, totals }: { currency: Currency; totals: Totals
       <div className="text-sm text-stone-500">{es.currencyName[currency]}</div>
       <div className="text-3xl font-semibold">{formatMoney(totals.total, currency)}</div>
       <div className="mt-1 text-sm text-stone-500">
-        {salesCount(totals.count)} · {totals.items} {es.dashboard.items.toLowerCase()}
+        {salesCount(totals.count)} · {piecesCount(totals.items)}
+        {totals.gifts > 0 && ` · 🎁 ${t(es.dashboard.giftsCount, { n: totals.gifts })}`}
       </div>
       {/* Thin segmented bar: the figures beside it carry the values. */}
       <div
@@ -407,7 +422,7 @@ function CurrencyCard({ currency, totals }: { currency: Currency; totals: Totals
         aria-label={`${es.payment.cash} ${formatMoney(totals.byPayment.cash, currency)}, ${es.payment.card} ${formatMoney(totals.byPayment.card, currency)}`}
       >
         {cashShare > 0 && <div className="rounded-full" style={{ flexGrow: cashShare, background: PAYMENT_COLOR.cash }} />}
-        {cashShare < 1 && <div className="rounded-full" style={{ flexGrow: 1 - cashShare, background: PAYMENT_COLOR.card }} />}
+        {totals.total > 0 && cashShare < 1 && <div className="rounded-full" style={{ flexGrow: 1 - cashShare, background: PAYMENT_COLOR.card }} />}
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
         {(['cash', 'card'] as const).map((p) => (
@@ -447,13 +462,13 @@ function MeterList({
             <div className="mt-1 h-2 rounded-full bg-stone-100">
               <div
                 className="h-2 rounded-full"
-                style={{ width: `${max > 0 ? Math.max(1, (r.totals.total / max) * 100) : 0}%`, background: BAR_COLOR }}
+                style={{ width: `${r.totals.total > 0 ? Math.max(1, (r.totals.total / max) * 100) : 0}%`, background: BAR_COLOR }}
               />
             </div>
             <div className="mt-0.5 flex justify-between gap-3 text-xs text-stone-500">
               <span className="truncate">{r.detail}</span>
               <span className="shrink-0">
-                {salesCount(r.totals.count)} · {share} %
+                {piecesCount(r.totals.items)} · {share} %
               </span>
             </div>
           </li>
@@ -491,11 +506,15 @@ function SalesList({
   function exportCsv() {
     if (!sales) return
     const c = es.csv
+    // Items of the same sale share the number of its first item.
+    const ticketNumber = new Map(groupTickets(sales).map((items) => [items[0].ticket_id, Math.min(...items.map((s) => s.id))]))
     downloadCsv(`${c.fileName}-${fileLabel}.csv`, [
-      [c.date, c.time, c.seller, c.category, c.material, c.purity, c.grams, c.quantity, c.product, c.currency, c.amount, c.suggested, c.payment, c.voided, c.voidReason],
+      [c.ticket, c.date, c.time, c.registered, c.seller, c.category, c.material, c.purity, c.grams, c.quantity, c.product, c.currency, c.amount, c.gift, c.suggested, c.payment, c.voided, c.voidReason],
       ...sales.map((s) => [
+        ticketNumber.get(s.ticket_id),
+        toDateInput(new Date(s.sold_at)),
+        isPastDate(s) ? '' : formatTime24(s.sold_at),
         toDateInput(new Date(s.created_at)),
-        formatTime24(s.created_at),
         s.seller?.full_name || s.seller?.username || '',
         s.categories?.name ?? '',
         es.material[s.material],
@@ -505,6 +524,7 @@ function SalesList({
         s.product_name,
         s.currency,
         s.amount.toFixed(2),
+        isGift(s) ? c.yes : c.no,
         s.suggested_amount?.toFixed(2),
         es.payment[s.payment_method],
         s.voided ? c.yes : c.no,
@@ -516,7 +536,10 @@ function SalesList({
   return (
     <section className="rounded-xl border border-stone-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 p-4">
-        <h2 className="mr-auto text-lg font-semibold">{es.dashboard.salesList}</h2>
+        <div className="mr-auto">
+          <h2 className="text-lg font-semibold">{es.dashboard.salesList}</h2>
+          {sales && <ListTotals items={sales} />}
+        </div>
         <select
           aria-label={es.dashboard.seller}
           value={sellerId}
@@ -547,61 +570,120 @@ function SalesList({
       ) : sales.length === 0 ? (
         <p className="p-6 text-center text-stone-500">{es.dashboard.noSales}</p>
       ) : (
-        <ul className={`divide-y divide-stone-100 transition-opacity ${loading ? 'opacity-50' : ''}`}>
-          {sales.map((s) => (
-            <li key={s.id} className={`flex items-start gap-3 px-4 py-3 ${s.voided ? 'bg-stone-50 text-stone-400' : ''}`}>
-              <div className="min-w-0 flex-1">
-                <div className={`font-medium ${s.voided ? 'line-through' : ''}`}>
-                  {s.categories?.name} · {es.material[s.material]}
-                  {s.purity && ` ${s.purity}`}
-                  {s.grams != null && ` · ${gramsFormat.format(s.grams)} g`}
-                  {s.quantity > 1 && ` · ×${s.quantity}`}
-                </div>
-                <div className="text-sm text-stone-500">
-                  {showDate ? formatDateTime(s.created_at) : formatTime(s.created_at)} · {s.seller?.full_name || s.seller?.username}
-                  {s.product_name && ` · ${s.product_name}`}
-                </div>
-                {s.edited_at && !s.voided && (
-                  <div className="mt-1 text-xs font-semibold text-emerald-800">✓ {es.dashboard.editedTag}</div>
-                )}
-                {s.voided && (
-                  <div className="mt-1 text-xs font-semibold uppercase tracking-wide text-red-700">
-                    {es.dashboard.voidedTag}
-                    {s.void_reason && <span className="font-normal normal-case tracking-normal"> · {s.void_reason}</span>}
-                  </div>
-                )}
-              </div>
-              <div className="shrink-0 text-right">
-                <div className={`font-semibold tabular-nums ${s.voided ? 'line-through' : 'text-stone-900'}`}>{formatMoney(s.amount, s.currency)}</div>
-                <div className="text-xs text-stone-500">{es.payment[s.payment_method]}</div>
-                {!s.voided && (
-                  <div className="mt-1 flex justify-end gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onEdit(s)}
-                      className="rounded-md px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100"
-                    >
-                      {es.dashboard.edit}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onVoid(s)}
-                      className="rounded-md px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                    >
-                      {es.dashboard.void}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </li>
+        <div className={`transition-opacity ${loading ? 'opacity-50' : ''}`}>
+          {byDay(sales).map(([day, items]) => (
+            <section key={day}>
+              {showDate && (
+                <header className="flex flex-wrap items-baseline justify-between gap-x-3 border-y border-stone-100 bg-stone-50 px-4 py-2 text-sm">
+                  <h3 className="font-semibold first-letter:uppercase">{formatLongDay(new Date(items[0].sold_at))}</h3>
+                  <ListTotals items={items} />
+                </header>
+              )}
+              <ul className="divide-y divide-stone-100">
+                {groupTickets(items).map((ticket) => (
+                  <li key={ticket[0].ticket_id} className={ticket.length > 1 ? 'border-l-4 border-l-gold-400' : ''}>
+                    {ticket.length > 1 && (
+                      <div className="flex justify-between gap-3 px-4 pt-2 text-sm font-semibold text-stone-600">
+                        <span>{t(es.sale.ticketOf, { n: ticket.length })}</span>
+                        <span className="tabular-nums">
+                          {totalsOf(ticket)
+                            .map((x) => formatMoney(x.total, x.currency))
+                            .join(' + ')}
+                        </span>
+                      </div>
+                    )}
+                    {ticket.map((s) => (
+                      <SaleLine key={s.id} sale={s} onVoid={onVoid} onEdit={onEdit} />
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
     </section>
   )
 }
 
-function VoidDialog({ sale, onClose, onDone }: { sale: OwnerSale; onClose: () => void; onDone: () => void }) {
+/** Items per Managua day, newest day first (the list comes sorted). */
+function byDay(sales: OwnerSale[]): [string, OwnerSale[]][] {
+  const map = new Map<string, OwnerSale[]>()
+  for (const s of sales) {
+    const day = toDateInput(new Date(s.sold_at))
+    const items = map.get(day)
+    if (items) items.push(s)
+    else map.set(day, [s])
+  }
+  return [...map]
+}
+
+/** "3 ventas · C$ 1,250.00 + US$ 45.00" */
+function ListTotals({ items }: { items: OwnerSale[] }) {
+  const totals = totalsOf(items)
+  if (!totals.length) return null
+  // A sale corrected to mix currencies still counts once.
+  const count = new Set(items.filter((s) => !s.voided && !isGift(s)).map((s) => s.ticket_id)).size
+  return (
+    <span className="text-sm text-stone-600">
+      {salesCount(count)} ·{' '}
+      <span className="font-semibold text-stone-900 tabular-nums">{totals.map((x) => formatMoney(x.total, x.currency)).join(' + ')}</span>
+    </span>
+  )
+}
+
+function SaleLine({ sale: s, onVoid, onEdit }: { sale: OwnerSale; onVoid: (s: OwnerSale) => void; onEdit: (s: OwnerSale) => void }) {
+  return (
+    <div className={`flex items-start gap-3 px-4 py-3 ${s.voided ? 'bg-stone-50 text-stone-400' : ''}`}>
+      <div className="min-w-0 flex-1">
+        <div className={`font-medium ${s.voided ? 'line-through' : ''}`}>
+          {s.categories?.name} · {describeMaterial(s)}
+          {s.quantity > 1 && ` · ×${s.quantity}`}
+        </div>
+        <div className="text-sm text-stone-500">
+          {isPastDate(s) ? `📅 ${t(es.sale.registeredOn, { date: formatDateTime(s.created_at) })}` : formatTime(s.sold_at)} ·{' '}
+          {s.seller?.full_name || s.seller?.username}
+          {s.product_name && ` · ${s.product_name}`}
+        </div>
+        {s.edited_at && !s.voided && <div className="mt-1 text-xs font-semibold text-emerald-800">✓ {es.dashboard.editedTag}</div>}
+        {s.voided && (
+          <div className="mt-1 text-xs font-semibold uppercase tracking-wide text-red-700">
+            {es.dashboard.voidedTag}
+            {s.void_reason && <span className="font-normal normal-case tracking-normal"> · {s.void_reason}</span>}
+          </div>
+        )}
+      </div>
+      <div className="shrink-0 text-right">
+        <div className={`font-semibold tabular-nums ${s.voided ? 'line-through' : 'text-stone-900'}`}>{formatPrice(s.amount, s.currency)}</div>
+        <div className="text-xs text-stone-500">{isGift(s) ? '🎁' : es.payment[s.payment_method]}</div>
+        {!s.voided && (
+          <div className="mt-1 flex justify-end gap-1">
+            <button type="button" onClick={() => onEdit(s)} className="rounded-md px-2 py-1 text-xs font-medium text-stone-600 hover:bg-stone-100">
+              {es.dashboard.edit}
+            </button>
+            <button type="button" onClick={() => onVoid(s)} className="rounded-md px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50">
+              {es.dashboard.void}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function VoidDialog({
+  sale,
+  ticketItems,
+  onClose,
+  onDone,
+}: {
+  sale: OwnerSale
+  /** Items of the same sale that aren't voided yet. */
+  ticketItems: number
+  onClose: () => void
+  onDone: () => void
+}) {
+  const [whole, setWhole] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
@@ -611,7 +693,7 @@ function VoidDialog({ sale, onClose, onDone }: { sale: OwnerSale; onClose: () =>
     setBusy(true)
     setError(false)
     try {
-      await voidSale(sale.id, reason.trim())
+      await (whole ? voidTicket(sale.ticket_id, reason.trim()) : voidSale(sale.id, reason.trim()))
       onDone()
     } catch {
       setError(true)
@@ -627,9 +709,19 @@ function VoidDialog({ sale, onClose, onDone }: { sale: OwnerSale; onClose: () =>
             {sale.categories?.name} · {es.material[sale.material]} {sale.purity ?? ''}
           </div>
           <div className="text-sm text-stone-600">
-            {formatDateTime(sale.created_at)} · {formatMoney(sale.amount, sale.currency)}
+            {formatDate(sale.sold_at)} · {formatPrice(sale.amount, sale.currency)}
           </div>
         </div>
+        {ticketItems > 1 && (
+          <div className="space-y-2">
+            {[false, true].map((w) => (
+              <label key={String(w)} className="flex items-center gap-3 rounded-lg border border-stone-200 px-3 py-2.5">
+                <input type="radio" name="void-scope" checked={whole === w} onChange={() => setWhole(w)} className="size-5 accent-gold-600" />
+                {w ? es.dashboard.voidWholeTicket : es.dashboard.voidOnlyItem}
+              </label>
+            ))}
+          </div>
+        )}
         <p className="text-sm text-stone-600">{es.dashboard.voidHelp}</p>
         <label className="block space-y-1">
           <span className="text-sm font-medium text-stone-600">{es.dashboard.voidReason}</span>
