@@ -79,6 +79,9 @@ export function SaleForm({
   const metalPrices = isMetal(material) ? refs.prices.filter((p) => p.metal === material) : []
   const metalPrice = metalPrices.find((p) => p.id === metalPriceId) ?? null
   const grams = parseDecimal(gramsText, true)
+  // A service (category without stock) may be gold or silver without a weight; then the purity isn't asked either.
+  const gramsOptional = !!category && !category.tracks_stock
+  const weighed = isMetal(material) && !(gramsOptional && !gramsText.trim())
   const suggested =
     isMetal(material) && metalPrice && grams ? suggestedAmount(grams, metalPrice.price_per_gram, currency, refs.rate) : null
   const amountText = manualAmount ?? (suggested != null ? applyPercent(suggested, percent ?? 0).toFixed(2) : '')
@@ -105,14 +108,18 @@ export function SaleForm({
     chooseMaterial(next)
   }
 
+  /** Keeps the chosen purity if it is of this metal; otherwise the first one that already has a price. */
+  function pickPurity(m: Material) {
+    const ofMetal = refs.prices.filter((p) => p.metal === m)
+    const first = ofMetal.find((p) => p.price_per_gram != null) ?? ofMetal[0]
+    setMetalPriceId((cur) => (ofMetal.some((p) => p.id === cur) ? cur : (first?.id ?? null)))
+  }
+
   function chooseMaterial(m: Material | null) {
     setMaterial(m)
     setInvalid(null)
     if (isMetal(m)) {
-      // Prefer the first purity that already has a price.
-      const ofMetal = refs.prices.filter((p) => p.metal === m)
-      const first = ofMetal.find((p) => p.price_per_gram != null) ?? ofMetal[0]
-      setMetalPriceId((cur) => (refs.prices.some((p) => p.id === cur && p.metal === m) ? cur : (first?.id ?? null)))
+      pickPurity(m)
     } else {
       setMetalPriceId(null)
       setGramsText('')
@@ -137,7 +144,7 @@ export function SaleForm({
   function validateItem(): ValidationKey | null {
     if (!category) return 'category'
     if (!material) return 'material'
-    if (isMetal(material)) {
+    if (weighed) {
       if (!metalPrice) return 'purity'
       if (!grams || grams <= 0) return 'grams'
     }
@@ -153,8 +160,8 @@ export function SaleForm({
       amount: amount!,
       quantity,
       productName,
-      metalPriceId: isMetal(material) ? metalPriceId : null,
-      grams: isMetal(material) ? grams : null,
+      metalPriceId: weighed ? metalPriceId : null,
+      grams: weighed ? grams : null,
     }
   }
 
@@ -168,7 +175,7 @@ export function SaleForm({
       ...item,
       key: editing?.key ?? nextKey,
       label: category!.name + (item.quantity > 1 ? ` × ${item.quantity}` : ''),
-      detail: [describeMaterial({ ...item, purity: metalPrice?.purity ?? null }), item.productName.trim()].filter(Boolean).join(' · '),
+      detail: [describeMaterial({ ...item, purity: (weighed && metalPrice?.purity) || null }), item.productName.trim()].filter(Boolean).join(' · '),
       draft: { gramsText, percent, manualAmount, gift },
     }
     if (editing) {
@@ -261,6 +268,21 @@ export function SaleForm({
       setSubmitting(false)
     }
   }
+
+  const purityField = (
+    <Field label={es.sale.purity} error={invalid === 'purity'}>
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+        {metalPrices.map((p) => (
+          <Choice key={p.id} selected={p.id === metalPriceId} onClick={() => setMetalPriceId(p.id)}>
+            <span className="block text-lg">{p.purity}</span>
+            <span className="block text-xs font-normal opacity-70">
+              {p.price_per_gram == null ? es.sale.noPrice : `${formatMoney(p.price_per_gram, 'NIO')} ${es.sale.perGram}`}
+            </span>
+          </Choice>
+        ))}
+      </div>
+    </Field>
+  )
 
   return (
     <form onSubmit={onSubmit} className="space-y-6" noValidate>
@@ -384,20 +406,9 @@ export function SaleForm({
 
         {isMetal(material) && (
           <>
-            <Field label={es.sale.purity} error={invalid === 'purity'}>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {metalPrices.map((p) => (
-                  <Choice key={p.id} selected={p.id === metalPriceId} onClick={() => setMetalPriceId(p.id)}>
-                    <span className="block text-lg">{p.purity}</span>
-                    <span className="block text-xs font-normal opacity-70">
-                      {p.price_per_gram == null ? es.sale.noPrice : `${formatMoney(p.price_per_gram, 'NIO')} ${es.sale.perGram}`}
-                    </span>
-                  </Choice>
-                ))}
-              </div>
-            </Field>
+            {!gramsOptional && purityField}
 
-            <Field label={es.sale.grams} htmlFor="grams" hint={es.sale.gramsHint} error={invalid === 'grams'}>
+            <Field label={es.sale.grams} htmlFor="grams" hint={gramsOptional ? es.sale.gramsOptional : es.sale.gramsHint} error={invalid === 'grams'}>
               <input
                 id="grams"
                 inputMode="decimal"
@@ -407,10 +418,14 @@ export function SaleForm({
                 onChange={(e) => {
                   setGramsText(e.target.value)
                   setInvalid(null)
+                  if (material) pickPurity(material) // a service saved without grams has no purity yet
                 }}
                 className="w-40 rounded-lg border border-stone-300 bg-white px-4 py-3 text-right text-2xl tabular-nums outline-none focus:border-gold-500 focus:ring-2 focus:ring-gold-400/40"
               />
             </Field>
+
+            {/* Below the grams, so the field being typed in doesn't move. */}
+            {gramsOptional && weighed && purityField}
           </>
         )}
 

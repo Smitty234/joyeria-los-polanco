@@ -8,7 +8,19 @@ import { partOfDay } from '../lib/format'
 import { useInstallPrompt } from '../lib/install'
 import { firstName, isManager } from '../lib/types'
 
-const MANAGER_LINKS = [
+interface NavItem {
+  to: string
+  label: string
+  badge?: boolean
+}
+
+const EMPLOYEE_LINKS: NavItem[] = [
+  { to: '/venta', label: es.nav.newSale },
+  { to: '/mis-ventas', label: es.nav.mySales },
+  { to: '/inventario', label: es.nav.inventory },
+]
+
+const MANAGER_LINKS: NavItem[] = [
   { to: '/venta', label: es.nav.newSale },
   { to: '/ventas', label: es.nav.sales },
   { to: '/inventario', label: es.nav.inventory },
@@ -55,7 +67,7 @@ function usePendingNotices(enabled: boolean) {
   return { count: enabled ? count : 0, refresh }
 }
 
-/** Header (logo top-left, greeting + logout top-right), manager nav, welcome message, then the page. */
+/** Header (logo top-left, greeting + logout top-right), the role's tabs, welcome message, then the page. */
 export function AppLayout() {
   const { state, signOut, greeting, dismissGreeting } = useAuth()
   const manager = state.status === 'signedIn' && isManager(state.profile.role)
@@ -100,33 +112,31 @@ export function AppLayout() {
           </div>
         </div>
 
-        {manager && (
-          <nav className="border-t border-stone-800">
-            <ul className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {MANAGER_LINKS.map((l) => (
-                <li key={l.to} className="shrink-0">
-                  <NavLink
-                    to={l.to}
-                    className={({ isActive }) =>
-                      `flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition ${
-                        isActive
-                          ? 'border-gold-400 text-gold-300'
-                          : 'border-transparent text-stone-400 hover:text-stone-100'
-                      }`
-                    }
-                  >
-                    {l.label}
-                    {l.badge && notices.count > 0 && (
-                      <span className="min-w-5 rounded-full bg-gold-400 px-1.5 text-center text-xs leading-5 font-bold text-black tabular-nums">
-                        {notices.count}
-                      </span>
-                    )}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
+        <nav className="border-t border-stone-800">
+          <ul className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {(manager ? MANAGER_LINKS : EMPLOYEE_LINKS).map((l) => (
+              <li key={l.to} className="shrink-0">
+                <NavLink
+                  to={l.to}
+                  className={({ isActive }) =>
+                    `flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition ${
+                      isActive
+                        ? 'border-gold-400 text-gold-300'
+                        : 'border-transparent text-stone-400 hover:text-stone-100'
+                    }`
+                  }
+                >
+                  {l.label}
+                  {l.badge && notices.count > 0 && (
+                    <span className="min-w-5 rounded-full bg-gold-400 px-1.5 text-center text-xs leading-5 font-bold text-black tabular-nums">
+                      {notices.count}
+                    </span>
+                  )}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 p-4">

@@ -1,16 +1,20 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { EditSaleDialog } from '../../components/EditSaleDialog'
 import { Modal } from '../../components/Modal'
+import { CashOutList } from '../../components/MySalesParts'
 import { Toast } from '../../components/Toast'
 import { useToast } from '../../components/useToast'
 import { es, t, type Currency, type Material, type PaymentMethod } from '../../i18n/es'
 import {
   fetchCashDrawer,
+  fetchCashOuts,
   fetchProfiles,
   fetchSales,
   fetchSalesSummary,
+  voidCashOut,
   voidSale,
   voidTicket,
+  type CashOut,
   type DrawerCash,
   type OwnerSale,
   type SummaryRow,
@@ -136,6 +140,8 @@ export default function SalesDashboard() {
   const summary = useLoad(rangeKey, () => fetchSalesSummary(from, to))
   const sales = useLoad(`${rangeKey}|${sellerId}`, () => fetchSales(from, to, sellerId || undefined))
   const users = useLoad('users', fetchProfiles)
+  const cashOuts = useLoad(rangeKey, () => fetchCashOuts(from, to))
+  const [voidingCashOut, setVoidingCashOut] = useState<CashOut | null>(null)
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 pb-16">
@@ -154,6 +160,8 @@ export default function SalesDashboard() {
           <PeriodSummary rows={summary.value} />
         </div>
       )}
+
+      <CashOuts items={cashOuts.value} loading={cashOuts.loading} failed={cashOuts.failed} showDate={kind !== 'day'} onVoid={setVoidingCashOut} />
 
       <SalesList
         sales={sales.value}
@@ -193,6 +201,17 @@ export default function SalesDashboard() {
           }}
         />
       )}
+      {voidingCashOut && (
+        <VoidCashOutDialog
+          item={voidingCashOut}
+          onClose={() => setVoidingCashOut(null)}
+          onDone={() => {
+            setVoidingCashOut(null)
+            setVersion((v) => v + 1)
+            show(es.cashOut.voided)
+          }}
+        />
+      )}
       <Toast toast={toast} onHide={hide} />
     </div>
   )
@@ -209,8 +228,10 @@ function CashToday({
 }) {
   const totals = data ? totalsByCurrency(data.rows) : null
   const drawer = data?.drawer
-  // Dollars received for C$ sales show the US$ box even without sales in US$.
-  const shown = CURRENCIES.filter((c) => c === 'NIO' || (totals?.[c].count ?? 0) > 0 || (drawer?.[c].exchange ?? 0) !== 0)
+  // Dollars received for C$ sales, or taken out, show the US$ box even without sales in US$.
+  const shown = CURRENCIES.filter(
+    (c) => c === 'NIO' || (totals?.[c].count ?? 0) > 0 || (drawer?.[c].exchange ?? 0) !== 0 || (drawer?.[c].cashOut ?? 0) > 0,
+  )
 
   return (
     <section className="rounded-2xl bg-stone-900 p-5 text-white shadow-lg">
@@ -226,16 +247,17 @@ function CashToday({
         <div className={`mt-4 grid gap-4 ${shown.length > 1 ? 'sm:grid-cols-2' : ''}`}>
           {shown.map((c) => {
             const x = totals[c]
-            const { sales, exchange } = drawer[c]
-            const inDrawer = round2(sales + exchange)
+            const { sales, exchange, cashOut } = drawer[c]
+            const inDrawer = round2(sales + exchange - cashOut)
             return (
               <div key={c} className="rounded-xl bg-white/5 p-4">
                 <div className="text-sm text-stone-400">{es.dashboard.inDrawer}</div>
                 <div className="text-4xl font-semibold text-gold-200">{formatMoney(inDrawer, c)}</div>
-                {exchange !== 0 && (
+                {(exchange !== 0 || cashOut > 0) && (
                   <p className="mt-1 text-sm text-stone-300 tabular-nums">
-                    {es.dashboard.cashSales} {formatMoney(sales, c)} {exchange > 0 ? '+' : '−'} {es.dashboard.exchange}{' '}
-                    {formatMoney(Math.abs(exchange), c)}
+                    {es.dashboard.cashSales} {formatMoney(sales, c)}
+                    {exchange !== 0 && ` ${exchange > 0 ? '+' : '−'} ${es.dashboard.exchange} ${formatMoney(Math.abs(exchange), c)}`}
+                    {cashOut > 0 && ` − ${es.dashboard.cashOuts} ${formatMoney(cashOut, c)}`}
                   </p>
                 )}
                 {inDrawer < 0 && <p className="mt-1 text-sm text-amber-200">{es.dashboard.drawerNegative}</p>}
@@ -259,6 +281,91 @@ function CashToday({
         </div>
       )}
     </section>
+  )
+}
+
+// --- Cash outs ---------------------------------------------------------------------------
+
+/** "Salidas de caja" of the chosen period: who took cash, for what, and the total per currency. */
+function CashOuts({
+  items,
+  loading,
+  failed,
+  showDate,
+  onVoid,
+}: {
+  items: CashOut[] | undefined
+  loading: boolean
+  failed: boolean
+  showDate: boolean
+  onVoid: (c: CashOut) => void
+}) {
+  const totals = CURRENCIES.map((c) => ({
+    currency: c,
+    total: round2((items ?? []).filter((x) => !x.voided && x.currency === c).reduce((a, x) => a + x.amount, 0)),
+  })).filter((x) => x.total > 0)
+  return (
+    <section className="rounded-xl border border-stone-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-stone-100 px-4 py-3">
+        <h2 className="text-lg font-semibold">{es.cashOut.plural}</h2>
+        <span className="font-semibold text-red-700 tabular-nums">{totals.map((x) => formatMoney(-x.total, x.currency)).join('  ')}</span>
+      </div>
+      {failed ? (
+        <p className="p-4 text-red-700">{es.common.loadError}</p>
+      ) : !items ? (
+        <p className="p-4 text-stone-500">{es.common.loading}</p>
+      ) : items.length === 0 ? (
+        <p className="p-4 text-center text-stone-500">{es.cashOut.none}</p>
+      ) : (
+        <div className={`transition-opacity ${loading ? 'opacity-50' : ''}`}>
+          <CashOutList items={items} showPerson showDate={showDate} onVoid={onVoid} />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function VoidCashOutDialog({ item, onClose, onDone }: { item: CashOut; onClose: () => void; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+
+  async function confirm() {
+    setBusy(true)
+    setError(false)
+    try {
+      await voidCashOut(item.id)
+      onDone()
+    } catch {
+      setError(true)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={es.cashOut.voidTitle} onClose={onClose}>
+      <div className="space-y-4">
+        <div className="rounded-lg bg-stone-100 p-3">
+          <div className="font-semibold wrap-break-word">{item.note}</div>
+          <div className="text-sm text-stone-600">
+            {formatDateTime(item.created_at)} · {formatMoney(-item.amount, item.currency)}
+          </div>
+        </div>
+        <p className="text-sm text-stone-600">{es.cashOut.voidHelp}</p>
+        {error && (
+          <p role="alert" className="text-sm text-red-700">
+            {es.cashOut.voidError}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void confirm()}
+          className="w-full rounded-xl bg-red-700 px-6 py-3 font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+        >
+          {es.dashboard.voidConfirm}
+        </button>
+      </div>
+    </Modal>
   )
 }
 

@@ -393,16 +393,57 @@ export interface DrawerCash {
   sales: number
   /** Dollars received for C$ sales, change given in C$…; negative = it went out. */
   exchange: number
+  /** Cash taken out ("Salidas de caja"), as a positive amount. */
+  cashOut: number
 }
 
 export async function fetchCashDrawer(from: Date, to: Date): Promise<Record<Currency, DrawerCash>> {
   const { data, error } = await supabase.rpc('cash_drawer', { p_from: from.toISOString(), p_to: to.toISOString() })
   if (error) throw error
-  const out: Record<Currency, DrawerCash> = { NIO: { sales: 0, exchange: 0 }, USD: { sales: 0, exchange: 0 } }
-  for (const r of data as { currency: Currency; sales: number; exchange: number }[]) {
-    out[r.currency] = { sales: Number(r.sales), exchange: Number(r.exchange) }
+  const out: Record<Currency, DrawerCash> = {
+    NIO: { sales: 0, exchange: 0, cashOut: 0 },
+    USD: { sales: 0, exchange: 0, cashOut: 0 },
+  }
+  for (const r of data as { currency: Currency; sales: number; exchange: number; cash_out: number }[]) {
+    out[r.currency] = { sales: Number(r.sales), exchange: Number(r.exchange), cashOut: Number(r.cash_out) }
   }
   return out
+}
+
+/** Cash taken from the drawer for water, snacks… */
+export interface CashOut {
+  id: number
+  created_at: string
+  user_id: string
+  amount: number
+  currency: Currency
+  note: string
+  voided: boolean
+  person: { username: string; full_name: string } | null
+}
+
+export async function recordCashOut(amount: number, currency: Currency, note: string): Promise<void> {
+  const { error } = await supabase.rpc('record_cash_out', { p_amount: amount, p_currency: currency, p_note: note })
+  if (error) throw error
+}
+
+export async function voidCashOut(id: number): Promise<void> {
+  const { error } = await supabase.rpc('void_cash_out', { p_id: id })
+  if (error) throw error
+}
+
+/** Cash outs in [from, to), newest first, optionally of one person. Employees only get their own. */
+export async function fetchCashOuts(from: Date, to: Date, userId?: string): Promise<CashOut[]> {
+  let q = supabase
+    .from('cash_outs')
+    .select('id, created_at, user_id, amount, currency, note, voided, person:profiles!cash_outs_user_id_fkey(username, full_name)')
+    .gte('created_at', from.toISOString())
+    .lt('created_at', to.toISOString())
+    .order('created_at', { ascending: false })
+  if (userId) q = q.eq('user_id', userId)
+  const { data, error } = await q
+  if (error) throw error
+  return (data as unknown as CashOut[]).map((c) => ({ ...c, amount: Number(c.amount) }))
 }
 
 const OWNER_SALE_COLUMNS = `${SALE_COLUMNS}, seller_id, void_reason, seller:profiles!sales_seller_id_fkey(username, full_name)`

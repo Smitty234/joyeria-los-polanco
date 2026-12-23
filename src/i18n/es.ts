@@ -9,6 +9,7 @@ export const es = {
 
   nav: {
     newSale: 'Nueva venta',
+    mySales: 'Mis ventas',
     sales: 'Ventas',
     inventory: 'Inventario',
     admin: 'Administración',
@@ -99,6 +100,8 @@ export const es = {
     noPrice: 'sin precio',
     grams: 'Gramos',
     gramsHint: 'Peso total del artículo',
+    gramsOptional: 'Opcional',
+    seeDetails: 'Ver detalles',
     date: 'Fecha de la venta',
     dateToday: 'Hoy',
     backToToday: 'Volver a hoy',
@@ -151,6 +154,28 @@ export const es = {
     editPending: 'Corrección pendiente',
     editRejected: 'Corrección rechazada',
     edited: 'Corregida',
+  },
+
+  // Cash taken from the drawer for water, snacks…
+  cashOut: {
+    title: 'Salida de caja',
+    plural: 'Salidas de caja',
+    help: 'Anote el efectivo que saca de la caja (agua, refrigerios…). El dueño lo verá en Ventas.',
+    amount: 'Cantidad que sale',
+    note: '¿Para qué?',
+    notePlaceholder: 'Ej. agua',
+    save: 'Registrar salida',
+    saving: 'Registrando…',
+    saved: 'Salida registrada',
+    needAmount: 'Escriba la cantidad.',
+    needNote: 'Escriba para qué es.',
+    error: 'La salida NO se guardó. Revise el internet e intente de nuevo.',
+    none: 'No hay salidas de caja en este periodo.',
+    voidedTag: 'Anulada',
+    voidTitle: 'Anular salida de caja',
+    voidHelp: 'Queda en la lista como anulada y ya no se resta de la caja.',
+    voided: 'Salida anulada',
+    voidError: 'No se pudo anular la salida. Intente de nuevo.',
   },
 
   // Change calculator on cash sales.
@@ -264,7 +289,7 @@ export const es = {
 
   categoriesAdmin: {
     title: 'Categorías',
-    intro: 'Elija qué materiales ofrece cada categoría y si lleva inventario.',
+    intro: 'Elija qué materiales ofrece cada categoría y si lleva inventario. Sin inventario (servicios), los gramos son opcionales.',
     name: 'Nombre',
     tracksStock: 'Lleva inventario',
     active: 'Activa',
@@ -287,10 +312,11 @@ export const es = {
 
   dashboard: {
     cashToday: 'Caja de hoy',
-    cashTodayHint: 'Efectivo de las ventas de hoy, sin contar el fondo inicial.',
+    cashTodayHint: 'Efectivo que entró y salió hoy, sin contar el fondo inicial.',
     cashSales: 'Ventas',
     exchange: 'cambio de dólares',
-    drawerNegative: 'Salió más de lo que entró: el vuelto se tomó del fondo inicial.',
+    cashOuts: 'salidas',
+    drawerNegative: 'Salió más de lo que entró: la diferencia se tomó del fondo inicial.',
     inDrawer: 'Efectivo en caja',
     salesCount: '{n} ventas',
     oneSale: '1 venta',

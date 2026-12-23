@@ -40,6 +40,7 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 **RPC functions (security definer, atomic):**
 - `record_sale(category_id, material, amount, currency, payment_method, quantity, product_name, metal_price_id, grams)`: checks that the category offers the material. For gold/silver it requires grams and a matching purity, and computes the suggested amount on the server from the current price. It inserts the sale and, if the category tracks stock, its −qty movement, together. Stock may go negative, which shows as a warning in the UI because the starting counts may be imperfect.
 - 0008: `sales` also stores `received_usd`, `received_nio`, `change_nio`, `received_rate`, `paid_currency` and the resulting `exchange_usd`/`exchange_nio` (repeated on every item of the sale). `cash_drawer(from, to)` (owner only) returns per currency the cash `sales` and the `exchange`; their sum is the cash in the drawer.
+- `cash_outs` (0009): `created_at`, `user_id`, `amount` (positive), `currency`, `note` (required), `voided`, `voided_by`, `voided_at`. `record_cash_out(amount, currency, note)`: any active user. `void_cash_out(id)`: owner only. `cash_drawer` also returns `cash_out`; the drawer is sales + exchange − cash_out.
 - `record_ticket(items, currency, payment_method, sold_on, cash)`: what the app uses since 0007. Records 1–50 items as one sale, all or none, each through `record_sale`; `sold_on` null = today, never in the future.
 - `void_ticket(ticket_id, reason)`: owner only. Voids every item of a sale that isn't voided yet.
 - `void_sale(id, reason)`: owner only. Marks the sale as voided and reverses its stock movement, if there was one.
@@ -49,8 +50,8 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
 - `sales_summary(from, to)`: owner only. Returns totals grouped by category × material × payment method × currency (items, quantity, grams, sum), plus `tickets` (sales with something paid, counted once per currency) and `gift_items`.
 
 **Row-Level Security:**
-- Employees can read categories, metal prices and the exchange rate, record sales through the RPC, and read **their own** sales.
-- The owner can read and write everything. Stock and movements are owner-only.
+- Employees can read categories, metal prices, the exchange rate and the stock, record sales and cash outs through the RPCs, and read **their own** sales and cash outs.
+- The owner can read and write everything. Changing the stock and reading the movements are owner-only.
 - `is_owner()` means owner **or developer**; `is_developer()` and `can_manage_user(id)` (developer → owners and employees, owner → employees) are the other helpers.
 - Times are reported in **America/Managua** (UTC−6). Weeks start on Monday.
 
@@ -69,6 +70,8 @@ Decisions already made: Supabase for the backend. A sale subtracts its quantity 
   7. With Efectivo, "Calcular vuelto": type what the customer hands over in US$, C$ or both and it shows the change in C$ (or what is missing), using the app's exchange rate. It is optional; when typed it is saved with the sale (0008) so "Caja de hoy" counts the cash that really moved.
 
   If the owner hasn't set the price for a purity yet (or the exchange rate for a US$ sale), the screen says so and the price is typed by hand. A confirmation toast follows. Below the form: "Mis ventas de hoy", the employee's own sales for today.
+- **Mis ventas** (everyone; a tab for employees): the person's own sales of today with every detail, and their cash outs.
+- **Salida de caja** (button in Nueva venta): amount, currency and a required note. Ventas lists them for the chosen period with "Anular", and "Caja de hoy" subtracts them.
 - **Ventas** (owner dashboard):
   - **"Caja de hoy" card at the top, always showing today**: cash in C$ and in US$ (to count the drawer), card in C$ and in US$, and the number of sales.
   - Period selector (Día / Semana / Mes / Año) with a date picker and ◀ ▶ navigation.

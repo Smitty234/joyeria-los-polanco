@@ -59,6 +59,7 @@ const db: Record<string, Row[]> = {
   inventory_movements: [],
   sale_edit_requests: [],
   password_requests: [],
+  cash_outs: [],
 }
 
 // --- Stock + movements helpers (mirror the apply_inventory_movement trigger) ---
@@ -211,7 +212,8 @@ function buildSale(uid: string | null, p: Row): Row | string {
   let price: Row | undefined
   let suggested: number | null = null
   let rate: number | null = null
-  if (material !== 'other') {
+  // Grams are optional for a service (a category without stock).
+  if (material !== 'other' && (cat.tracks_stock || p.p_grams != null)) {
     const grams = Number(p.p_grams)
     if (!(grams > 0)) return err('invalid_grams')
     price = db.metal_prices.find((m) => m.id === p.p_metal_price_id && m.metal === material && m.active)
@@ -316,7 +318,7 @@ function buildEdit(uid: string | null, p: Row): Row | string {
   let price: Row | undefined
   let suggested: number | null = null
   let rate: number | null = null
-  if (material !== 'other') {
+  if (material !== 'other' && (cat.tracks_stock || p.p_grams != null)) {
     const grams = Number(p.p_grams)
     if (!(grams > 0)) return 'invalid_grams'
     price = db.metal_prices.find((m) => m.id === p.p_metal_price_id && m.metal === material && m.active)
@@ -428,6 +430,16 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
     }
     return json(r)
   }
+  if (path === '/rest/v1/rpc/record_cash_out') {
+    const err = (m: string) => json({ code: 'P0001', message: m }, 400)
+    if (!profileOf(uid)?.active) return err('not_authorized')
+    const note = String(body.p_note ?? '').trim()
+    if (!(Number(body.p_amount) > 0)) return err('invalid_amount')
+    if (!note || note.length > 200) return err('invalid_note')
+    const row = { id: db.cash_outs.length + 1, created_at: now(), user_id: uid, amount: body.p_amount, currency: body.p_currency, note, voided: false }
+    db.cash_outs.push(row)
+    return json(row)
+  }
   if (path.startsWith('/rest/v1/rpc/')) {
     const err = (m: string) => json({ code: 'P0001', message: m }, 400)
     if (!isOwner(uid)) return err('not_authorized')
@@ -461,10 +473,18 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
         (s) => s.paid_currency === s.currency && !db.sales.some((o) => o.ticket_id === s.ticket_id && (o.id as number) < (s.id as number) && isCash(o)),
       )
       const sum = (list: Row[], key: string) => Math.round(list.reduce((a, s) => a + ((s[key] as number) ?? 0), 0) * 100) / 100
+      const taken = (c: string) =>
+        sum(db.cash_outs.filter((o) => !o.voided && o.currency === c && String(o.created_at) >= body.p_from && String(o.created_at) < body.p_to), 'amount')
       return json([
-        { currency: 'NIO', sales: sum(rows.filter((s) => s.currency === 'NIO'), 'amount'), exchange: sum(first, 'exchange_nio') },
-        { currency: 'USD', sales: sum(rows.filter((s) => s.currency === 'USD'), 'amount'), exchange: sum(first, 'exchange_usd') },
+        { currency: 'NIO', cash_out: taken('NIO'), sales: sum(rows.filter((s) => s.currency === 'NIO'), 'amount'), exchange: sum(first, 'exchange_nio') },
+        { currency: 'USD', cash_out: taken('USD'), sales: sum(rows.filter((s) => s.currency === 'USD'), 'amount'), exchange: sum(first, 'exchange_usd') },
       ])
+    }
+    if (fn === 'void_cash_out') {
+      const o = db.cash_outs.find((x) => x.id === body.p_id && !x.voided)
+      if (!o) return err('cash_out_not_found_or_already_voided')
+      Object.assign(o, { voided: true, voided_by: uid, voided_at: now() })
+      return json(null, 204)
     }
     if (fn === 'void_sale') {
       const sale = db.sales.find((x) => x.id === body.p_sale_id)
@@ -558,7 +578,7 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
     }
     if (body.action === 'delete_user') {
       if (!developer || target.id === uid || !allowed(false)) return json({ error: 'not_authorized' }, 403)
-      const history = db.sales.some((x) => x.seller_id === target.id) || db.inventory_movements.some((m) => m.user_id === target.id)
+      const history = db.sales.some((x) => x.seller_id === target.id) || db.inventory_movements.some((m) => m.user_id === target.id) || db.cash_outs.some((o) => o.user_id === target.id)
       if (!history) {
         db.profiles.splice(db.profiles.indexOf(target), 1)
         return json({ ok: true, mode: 'deleted' })
@@ -585,7 +605,8 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
   // RLS, as far as the UI can tell.
   if (table === 'profiles' && !isOwner(uid)) rows = rows.filter((r) => r.id === uid)
   if (table === 'sales' && !isOwner(uid)) rows = rows.filter((r) => r.seller_id === uid)
-  if ((table === 'stock' || table === 'inventory_movements') && !isOwner(uid)) rows = []
+  if (table === 'inventory_movements' && !isOwner(uid)) rows = []
+  if (table === 'cash_outs' && !isOwner(uid)) rows = rows.filter((r) => r.user_id === uid)
   if (table === 'sale_edit_requests' && !isOwner(uid)) rows = rows.filter((r) => r.requested_by === uid)
   if (table === 'password_requests') rows = rows.filter((r) => canManage(uid, r.user_id))
 
@@ -603,6 +624,7 @@ async function handle(url: URL, init: RequestInit): Promise<Response> {
         profiles: embedProfile(s.user_id),
       }))
     }
+    if (table === 'cash_outs') out = out.map((r) => ({ ...r, person: embedProfile(r.user_id) }))
     const catName = (id: unknown) => ({ name: db.categories.find((c) => c.id === id)?.name })
     if (table === 'sale_edit_requests') {
       out = out.map((r) => {

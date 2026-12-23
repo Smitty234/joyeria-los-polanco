@@ -7,6 +7,7 @@ import { AppLayout } from './components/AppLayout'
 import { FullScreenLoading } from './components/FullScreenLoading'
 import { UpdateBanner } from './components/UpdateBanner'
 import Login from './pages/Login'
+import MySales from './pages/MySales'
 import NewSale from './pages/NewSale'
 import { MANAGER_ROLES } from './lib/types'
 // Owner/developer screens load on first use, so employees' phones download less.
@@ -45,6 +46,16 @@ export default function App() {
           >
             {/* Everyone. */}
             <Route path="/venta" element={<NewSale />} />
+            <Route path="/mis-ventas" element={<MySales />} />
+            {/* Employees only see the stock; the owner and the developer change it. */}
+            <Route
+              path="/inventario"
+              element={
+                <Suspense fallback={<FullScreenLoading />}>
+                  <Inventory />
+                </Suspense>
+              }
+            />
 
             <Route
               element={
@@ -56,7 +67,6 @@ export default function App() {
               }
             >
               <Route path="/ventas" element={<SalesDashboard />} />
-              <Route path="/inventario" element={<Inventory />} />
               <Route path="/avisos" element={<Notices />} />
               <Route path="/admin/:section?" element={<Admin />} />
             </Route>

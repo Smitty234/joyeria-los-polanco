@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useAuth } from '../../auth/useAuth'
 import { Modal } from '../../components/Modal'
 import { Toast } from '../../components/Toast'
 import { useToast } from '../../components/useToast'
@@ -13,6 +14,7 @@ import {
   type StockRow,
 } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
+import { isManager } from '../../lib/types'
 
 const MATERIALS: Material[] = ['gold', 'silver', 'other']
 const LOW_STOCK = 2 // at or below this, the cell is flagged "Quedan pocas"
@@ -25,8 +27,13 @@ interface Data {
 
 type Dialog = { mode: 'restock' | 'adjustment'; categoryId?: number; material?: Material }
 
-/** Owner: stock per category × material, "Agregar stock", count adjustments, recent movements. */
+/**
+ * Stock per category × material. The owner and the developer also get "Agregar stock", count
+ * adjustments and recent movements; employees only look (the database enforces it too).
+ */
 export default function Inventory() {
+  const { state } = useAuth()
+  const manager = state.status === 'signedIn' && isManager(state.profile.role)
   const [data, setData] = useState<Data | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [version, setVersion] = useState(0)
@@ -35,14 +42,14 @@ export default function Inventory() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([fetchCategories(true), fetchStock(), fetchMovements()]).then(
+    Promise.all([fetchCategories(true), fetchStock(), manager ? fetchMovements() : []]).then(
       ([categories, stock, movements]) => !cancelled && setData({ categories, stock, movements }),
       () => !cancelled && setLoadError(true),
     )
     return () => {
       cancelled = true
     }
-  }, [version])
+  }, [version, manager])
 
   if (loadError) return <p className="text-red-700">{es.common.loadError}</p>
   if (!data) return <p className="text-stone-500">{es.common.loading}</p>
@@ -62,7 +69,7 @@ export default function Inventory() {
           <h1 className="text-2xl font-semibold">{es.inventory.title}</h1>
           <p className="text-sm text-stone-500">{es.inventory.intro}</p>
         </div>
-        <div className="flex gap-2">
+        {manager && <div className="flex gap-2">
           <button
             type="button"
             onClick={() => setDialog({ mode: 'adjustment' })}
@@ -77,7 +84,7 @@ export default function Inventory() {
           >
             + {es.inventory.addStock}
           </button>
-        </div>
+        </div>}
       </div>
 
       <section className="overflow-x-auto rounded-xl border border-stone-200 bg-white shadow-sm">
@@ -109,20 +116,32 @@ export default function Inventory() {
                       </td>
                     )
                   const status = n < 0 ? 'negative' : n <= LOW_STOCK ? 'low' : null
+                  const look = `inline-flex min-w-11 items-center justify-end gap-0.5 rounded-lg px-1.5 py-2 text-base sm:min-w-14 sm:gap-1 sm:px-2 sm:text-lg font-semibold tabular-nums ${
+                    status === 'negative' ? 'text-red-700' : status === 'low' ? 'text-amber-700' : ''
+                  }`
+                  const content = (
+                    <>
+                      {status && <span aria-hidden className="text-xs sm:text-base">{status === 'negative' ? '⛔' : '⚠'}</span>}
+                      {n}
+                      {status && <span className="sr-only">{es.inventory[status]}</span>}
+                    </>
+                  )
                   return (
                     <td key={m} className="px-0 py-1 text-right sm:px-1">
-                      <button
-                        type="button"
-                        onClick={() => setDialog({ mode: 'restock', categoryId: c.id, material: m })}
-                        title={status ? es.inventory[status] : es.inventory.addStock}
-                        className={`inline-flex min-w-11 items-center justify-end gap-0.5 rounded-lg px-1.5 py-2 text-base sm:min-w-14 sm:gap-1 sm:px-2 sm:text-lg font-semibold tabular-nums hover:bg-gold-200/40 ${
-                          status === 'negative' ? 'text-red-700' : status === 'low' ? 'text-amber-700' : ''
-                        }`}
-                      >
-                        {status && <span aria-hidden className="text-xs sm:text-base">{status === 'negative' ? '⛔' : '⚠'}</span>}
-                        {n}
-                        {status && <span className="sr-only">{es.inventory[status]}</span>}
-                      </button>
+                      {manager ? (
+                        <button
+                          type="button"
+                          onClick={() => setDialog({ mode: 'restock', categoryId: c.id, material: m })}
+                          title={status ? es.inventory[status] : es.inventory.addStock}
+                          className={`${look} hover:bg-gold-200/40`}
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        <span title={status ? es.inventory[status] : undefined} className={look}>
+                          {content}
+                        </span>
+                      )}
                     </td>
                   )
                 })}
@@ -147,7 +166,7 @@ export default function Inventory() {
         <span>⛔ {es.inventory.negative}</span>
       </p>
 
-      <section className="rounded-xl border border-stone-200 bg-white shadow-sm">
+      {manager && <section className="rounded-xl border border-stone-200 bg-white shadow-sm">
         <h2 className="border-b border-stone-100 px-4 py-3 text-lg font-semibold">{es.inventory.history}</h2>
         {data.movements.length === 0 ? (
           <p className="p-6 text-center text-stone-500">{es.inventory.noMovements}</p>
@@ -176,7 +195,7 @@ export default function Inventory() {
             ))}
           </ul>
         )}
-      </section>
+      </section>}
 
       {dialog && (
         <StockDialog
